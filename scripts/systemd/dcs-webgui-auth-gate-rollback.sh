@@ -22,9 +22,10 @@ case "$CURRENT" in
 esac
 if [ "$CURRENT" = "a" ]; then NEW=b; else NEW=a; fi
 
-# tmp-file-plus-rename: rename(2) replaces a symlink's own directory
-# entry rather than following it, unlike the `>` this used to use
-TMP_STATE_FILE="$STATE_FILE.$$.tmp"
+# mktemp creates the file atomically, refusing to follow a planted
+# symlink, unlike the predictable name and `>` this used to use
+# see docs/Why.md#why-does-the-rollback-script-use-mktemp-instead-of-noclobber
+TMP_STATE_FILE=$(mktemp "$(dirname "$STATE_FILE")/active-slot.XXXXXX")
 printf %s "$NEW" > "$TMP_STATE_FILE"
 mv "$TMP_STATE_FILE" "$STATE_FILE"
 echo "Rolled back: active-slot $CURRENT -> $NEW"

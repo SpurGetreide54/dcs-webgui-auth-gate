@@ -88,6 +88,27 @@ test("a state file that is a symlink is replaced by a plain file, leaving the sy
   }
 });
 
+test("a symlink planted at the old predictable tmp-file name is never touched: mktemp's random name doesn't collide with a guess", () => {
+  const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-script-test-"));
+  try {
+    const stateFile = path.join(scratchDir, "active-slot");
+    const logFile = path.join(scratchDir, "auth-gate.log");
+    fs.writeFileSync(stateFile, "a");
+    // the pattern this script used before this fix (active-slot.$$.tmp);
+    // a compromised service account guesses this script's own pid
+    const plantedTarget = path.join(scratchDir, "some-other-root-file");
+    fs.writeFileSync(plantedTarget, "untouched");
+    fs.symlinkSync(plantedTarget, `${stateFile}.${process.pid}.tmp`);
+
+    runRollbackScript({ ROLLBACK_STATE_FILE_OVERRIDE: stateFile, ROLLBACK_LOG_FILE_OVERRIDE: logFile });
+
+    assert.equal(fs.readFileSync(stateFile, "utf8"), "b", "the real rollback must still succeed despite the planted symlink");
+    assert.equal(fs.readFileSync(plantedTarget, "utf8"), "untouched", "the planted symlink's target must never be written to");
+  } finally {
+    fs.rmSync(scratchDir, { recursive: true, force: true });
+  }
+});
+
 test("a log file that is a symlink is left alone: the append is refused and the symlink's target is untouched", () => {
   const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-script-test-"));
   try {

@@ -1794,13 +1794,32 @@ through to its target. A compromised service account could point
 rollback. The fix narrows `active-slot`'s value to `a`/`b` (anything
 else maps to `a`, the same tolerant default `readActiveSlot` already
 used), writes it through a tmp-file-plus-rename (`rename(2)` replaces
-a symlink's own directory entry instead of following it, unlike `>`),
-and refuses the log append outright when the log path is a symlink.
-The log-append check is still a check-then-write race in POSIX `sh` —
-no atomic "append if not a symlink" exists — so it narrows the window
-rather than closing it; closing it fully would mean moving off a
-plain log file, which `checkRollback`'s own marker scan still depends
-on, a larger redesign kept out of this fix's scope.
+a symlink's own directory entry instead of following it, unlike `>`;
+see "Why does the rollback script use mktemp instead of noclobber?"
+below for how the tmp file itself is created), and refuses the log
+append outright when the log path is a symlink. The log-append check
+is still a check-then-write race in POSIX `sh` — no atomic "append if
+not a symlink" exists — so it narrows the window rather than closing
+it; closing it fully would mean moving off a plain log file, which
+`checkRollback`'s own marker scan still depends on, a larger redesign
+kept out of this fix's scope.
+
+## Why does the rollback script use mktemp instead of noclobber?
+
+The tmp-file-plus-rename above still wrote the tmp file itself with a
+predictable `$STATE_FILE.$$.tmp` name through `>`, which follows a
+symlink. The service account can guess this script's own pid (it's
+the only thing running as it) and pre-create that exact path as a
+symlink to a root-owned file, so the next automatic rollback truncates
+and writes one byte to it as root.<br>`mktemp` creates its file with a
+random suffix and atomically (`O_CREAT|O_EXCL`, refusing to follow or
+overwrite anything already at that exact path, symlink or
+not).<br>`sh`'s `set -C` (noclobber) was the other option, but its
+behavior against a *dangling* symlink target is POSIX-implementation-defined,
+where `mktemp` is portable; this is the first use of either in this
+repo's scripts. If `mktemp` itself fails, the script's own `set -eu`
+already aborts the rollback rather than falling back to some other
+temp path.
 
 ## Why does checkRollback read a byte tail instead of readRecentEntries?
 
