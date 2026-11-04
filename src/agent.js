@@ -667,7 +667,11 @@ app.post("/self-update/key-state", checkToken, express.json({ limit: "1mb" }), a
 }));
 
 // the staged build arrives as a raw binary body, not multipart
-const selfUpdateUpload = express.raw({ type: "application/octet-stream", limit: MAX_MISSION_BYTES });
+// fixed, independent of MAX_MISSION_BYTES, so a staged agent.exe can't
+// fail just because an admin capped missions smaller than the exe
+// see docs/Why.md#why-does-the-agents-self-update-upload-limit-have-its-own-fixed-constant
+const MAX_SELF_UPDATE_BYTES = 150 * 1024 * 1024;
+const selfUpdateUpload = express.raw({ type: "application/octet-stream", limit: MAX_SELF_UPDATE_BYTES });
 
 app.post("/self-update/stage", checkToken, selfUpdateUpload, asyncHandler(async (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).send("No file body received.");

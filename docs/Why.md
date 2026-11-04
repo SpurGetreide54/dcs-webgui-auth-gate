@@ -468,6 +468,18 @@ gate's own downgrade guard, which has no override either.<br>The
 rejection itself answers with 409, not 400; see "Why does staging an
 already-current version return 409 instead of 400?" below for why.
 
+## Why does the agent's self-update upload limit have its own fixed constant?
+
+`MAX_MISSION_BYTES` caps `.miz` uploads, a value an admin may tune
+down well below a staged `agent.exe`'s own size (currently ~91.7 MB on
+`agent-1.5.0-alpha.exe`).<br>Reusing it for `/self-update/stage` would
+make every self-update fail with an unrelated-looking 413 once an
+admin lowered that cap, so staging instead uses its own fixed
+`MAX_SELF_UPDATE_BYTES` (150 MB), independent of mission size and not
+exposed as an env var since it isn't something an admin needs to
+tune.<br>Revisit the fixed ceiling only if the exe's own size
+approaches it.
+
 ## Why does staging an already-current version return 409 instead of 400?
 
 `applyUpdate()` commits the agent's new build (via `relayAgentUpdate`)

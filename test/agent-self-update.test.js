@@ -33,6 +33,9 @@ process.env.MISSION_AGENT_TOKEN = TOKEN;
 process.env.DCS_SAVED_GAMES_ROOT = savedGamesRoot;
 process.env.AGENT_SELF_UPDATE_ROOT = selfUpdateRoot;
 process.env.AGENT_KEY_STATE_FILE = keyStateFile;
+// deliberately far below a realistic agent.exe, to prove self-update
+// staging has its own limit, not this one
+process.env.MAX_MISSION_BYTES = "1024";
 // without this, a successful commit call would exit this test process
 process.env.AGENT_SELF_UPDATE_SKIP_EXIT = "1";
 
@@ -203,4 +206,16 @@ test("commit still flips current once the junction can be built again", async ()
 test("commit rejects requests with no token", async () => {
   const res = await fetch(`${base}/self-update/commit`, { method: "POST" });
   assert.equal(res.status, 401);
+});
+
+test("stage accepts a body larger than the test's tiny MAX_MISSION_BYTES", async () => {
+  // MAX_MISSION_BYTES is set to 1024 above; this body is well past it,
+  // proving the self-update route uses its own fixed limit instead
+  const body = Buffer.alloc(4096, "x");
+  const res = await fetch(`${base}/self-update/stage`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/octet-stream", ...manifestHeadersFor(body) }),
+    body,
+  });
+  assert.equal(res.status, 200);
 });
