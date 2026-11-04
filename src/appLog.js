@@ -1,6 +1,7 @@
-// node's own filesystem and path modules
+// node's own filesystem, path, and util modules
 const fs = require("node:fs");
 const path = require("node:path");
+const util = require("node:util");
 
 // where the structured log file lives, same reasoning as activeSlot.js's path
 // see docs/Why.md#why-does-the-log-path-default-to-a-path-under-local-only
@@ -16,7 +17,7 @@ fs.mkdirSync(path.dirname(LOG_PATH), { recursive: true });
 // see docs/Why.md#why-is-each-log-line-a-single-json-object
 function formatArgs(args) {
   return args
-    .map((a) => (typeof a === "string" ? a : require("node:util").inspect(a)))
+    .map((a) => (typeof a === "string" ? a : util.inspect(a)))
     .join(" ");
 }
 
