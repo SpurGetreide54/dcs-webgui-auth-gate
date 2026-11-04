@@ -13,7 +13,7 @@ function readActiveSlot() {
   try {
     // read the file and strip the trailing newline
     const value = fs.readFileSync(ACTIVE_SLOT_PATH, "utf8").trim();
-    // only "b" counts as b, anything else (including garbage) is a
+    // only "b" counts as b, anything else (including garbage) is "a"
     return value === "b" ? "b" : "a";
   } catch (err) {
     // a missing file means no slot has ever been written yet

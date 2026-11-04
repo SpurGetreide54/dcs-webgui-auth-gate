@@ -89,6 +89,7 @@ if [ "$SHORT_FLAG" -eq 1 ] && [ "$COMPLEX_FLAG" -eq 1 ]; then
 fi
 
 # section: resolve short/complex mode
+
 # --short/--complex win outright; a bare field flag with neither
 # implies --short (an automated, pre-seeded call, not a guided one);
 # truly nothing at all asks once, interactively
@@ -284,9 +285,10 @@ if ! getent passwd "$SERVICE_ACCOUNT" >/dev/null 2>&1; then
 fi
 
 # section: a/b layout, mirrors docs/A-B-Self-Update.md's prerequisites
-# only on a true first install: once active-slot exists, the
-# self-update system is the sole owner of releases/*'s contents, see
-# docs/Why.md#why-does-installsh-leave-an-existing-active-slot-file-alone
+
+# only on a true first install: once active-slot exists, self-update
+# is the sole owner of releases/*'s contents
+# see docs/Why.md#why-does-installsh-leave-an-existing-active-slot-file-alone
 if [ ! -f "$ACTIVE_SLOT_PATH" ]; then
   echo "==> Seeding releases/a from $ROOT_DIR"
   mkdir -p "$INSTALL_DIR/releases/a" "$INSTALL_DIR/releases/b"
@@ -334,9 +336,8 @@ sed \
   -e "s#^StandardOutput=append:.*#StandardOutput=append:$NATIVE_CRASH_LOG_PATH#" \
   -e "s#^StandardError=append:.*#StandardError=append:$NATIVE_CRASH_LOG_PATH#" \
   "$SCRIPT_DIR/../systemd/$SERVICE_UNIT_NAME.service" > "$SERVICE_UNIT_PATH"
-# root-owned, outside $INSTALL_DIR entirely: a copy inside the
-# service-chowned install dir could be swapped by that account to
-# hijack the root-run OnFailure= rollback
+# root-owned, outside $INSTALL_DIR: a copy inside the service-chowned
+# install dir could be swapped to hijack the root-run OnFailure= rollback
 # see docs/Why.md#why-does-the-rollback-script-install-outside-install_dir
 ROLLBACK_SCRIPT_DIR="/usr/local/lib/$SERVICE_UNIT_NAME"
 ROLLBACK_SCRIPT_PATH="$ROLLBACK_SCRIPT_DIR/$ROLLBACK_SCRIPT_NAME"

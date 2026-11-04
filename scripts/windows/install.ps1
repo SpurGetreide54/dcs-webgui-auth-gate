@@ -181,9 +181,10 @@ Write-Host "==> Registering service $ServiceName"
 
 # nssm's AppEnvironmentExtra takes one key=value pair per line, as a
 # single parameter value, not separate command-line arguments
-# MISSION_AGENT_TOKEN_FILE/AGENT_LOG_FILE/AGENT_KEY_STATE_FILE are
-# pinned to the stable InstallDir, not agent.js's own slot-relative
-# default, see docs/Why.md#why-are-token-and-log-paths-pinned-to-installdir
+
+# the token/log/key-state file vars are pinned to the stable InstallDir,
+# not agent.js's own slot-relative default
+# see docs/Why.md#why-are-token-and-log-paths-pinned-to-installdir
 $envLines = @(
     "DCS_SAVED_GAMES_ROOT=$DcsSavedGamesRoot",
     "AGENT_PORT=$AgentPort",
@@ -224,10 +225,9 @@ foreach ($rule in $FirewallRules) {
         }
         Write-Host "    Created: $($rule.Name)"
     } elseif ($AuthGateAddress) {
-        # a bare re-run (no -AuthGateAddress passed) never touches an
-        # already-existing rule's scope, so a previously-restricted
-        # rule is never silently widened back to Any, see
-        # docs/Why.md#why-does-installps1-only-update-a-firewall-rules-scope-when-authgateaddress-is-passed
+        # a bare re-run never touches an already-existing rule's scope,
+        # so a previously-restricted rule is never widened back to Any
+        # see docs/Why.md#why-does-installps1-only-update-a-firewall-rules-scope-when-authgateaddress-is-passed
         Set-NetFirewallRule -Name $rule.Name -Program $rule.Program -RemoteAddress $AuthGateAddress
         Write-Host "    Updated: $($rule.Name)"
     } else {

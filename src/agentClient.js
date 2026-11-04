@@ -1,6 +1,5 @@
-// one place reading the shared mission-agent env vars and wrapping
-// every call to it, so the auth header, the "not configured" guard,
-// and a default timeout aren't each repeated at every call site
+// one place reading the shared mission-agent env vars, so the auth
+// header, "not configured" guard, and default timeout aren't repeated
 // see docs/Why.md#why-does-agentclient-read-its-env-vars-lazily
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.AGENT_RELAY_TIMEOUT_MS) || 60 * 1000;
@@ -20,9 +19,8 @@ async function agentFetch(path, init = {}) {
   return fetch(url, { ...init, headers, signal: init.signal || AbortSignal.timeout(init.timeoutMs || DEFAULT_TIMEOUT_MS) });
 }
 
-// a size-scaled deadline for a body-carrying relay call: the existing
-// 60s default, plus the body's own size divided by a conservative
-// minimum-acceptable throughput, so a slow link degrades instead of aborting
+// a size-scaled deadline for a body-carrying relay call: the 60s
+// default, plus body size over a conservative minimum throughput
 // see docs/Why.md#why-is-the-relay-timeout-size-scaled-instead-of-fixed
 function scaledTimeoutMs(bodyBytes) {
   // 256 KB/s

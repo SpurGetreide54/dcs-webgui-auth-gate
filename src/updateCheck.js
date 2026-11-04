@@ -55,9 +55,8 @@ function verifyManifest(manifest) {
   return crypto.verify(null, message, getTrustedPublicKey(), Buffer.from(signature, "hex"));
 }
 
-// finds the newest version release, skipping the separate key-state
-// release and any draft or pre-release, instead of trusting GitHub's
-// own /releases/latest to land on the right one
+// finds the newest version release, skipping the key-state release
+// and any draft or pre-release, instead of trusting /releases/latest
 // see docs/Why.md#why-does-fetchlatestversionrelease-list-releases-instead-of-calling-releaseslatest
 async function fetchLatestVersionRelease() {
   // required here, not at module load, to avoid a circular require,
@@ -221,9 +220,8 @@ async function swapDirectoryInto(targetDir, tmpDir) {
     throw renameErr;
   }
   if (!hadExisting) return;
-  // the swap itself already succeeded; a failure removing the now-
-  // unused backup is a disk-space nitpick, not a reason to report the
-  // whole operation as failed
+  // the swap itself already succeeded; failing to remove the now-
+  // unused backup is a disk-space nitpick, not an operation failure
   // see docs/Why.md#why-does-a-failed-backup-cleanup-not-fail-the-swap
   try {
     await fsp.rm(backupDir, { recursive: true, force: true });
@@ -250,9 +248,8 @@ async function stageAuthGateSlot(archivePath, slotDir) {
 
 // section: relaying the agent's own update through this process
 
-// upload and commit the agent's new build over the internal channel,
-// forwarding the manifest's own signature and key-rotation history so
-// the agent can verify authenticity itself, not trusting the caller
+// uploads and commits the agent's new build, forwarding the
+// manifest's signature and key-rotation history so the agent verifies it
 // see docs/Why.md#why-does-the-auth-gate-relay-the-agents-update
 async function relayAgentUpdate(archivePath, manifest) {
   if (!agentClient.isConfigured()) throw new Error("Mission agent is not configured; cannot relay its update.");
@@ -296,9 +293,8 @@ async function relayAgentUpdate(archivePath, manifest) {
     body: fileBuffer,
     timeoutMs: agentClient.scaledTimeoutMs(fileBuffer.length),
   });
-  // a retry after a half-done update (agent committed, gate's own
-  // slot flip never ran): the agent already has this build, so skip
-  // straight to the gate's own slot flip instead of failing again
+  // a retry after a half-done update (agent committed, gate's slot
+  // flip never ran): skip straight to the slot flip instead of failing
   // see docs/Why.md#why-does-staging-an-already-current-version-return-409-instead-of-400
   if (stageRes.status === 409) {
     console.debug("Update: agent already has this build, skipping stage/commit.");

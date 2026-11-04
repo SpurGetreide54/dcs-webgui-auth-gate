@@ -309,9 +309,8 @@ app.post("/missions/:instanceName/download", checkToken, requireInstanceDir, exp
   // one .miz is already a zip, renamed, so it needs no wrapping at all
   if (resolvedPaths.length === 1) {
     const { safeName, finalPath } = resolvedPaths[0];
-    // open before setting any header: a file removed or replaced by
-    // something unreadable after the isExistingFile check above gets
-    // a real 500 body instead of a reset connection
+    // open before setting any header: a file removed or replaced
+    // after the isExistingFile check gets a real 500, not a reset
     // see docs/Why.md#why-does-the-download-handler-remove-its-own-content-type-header-on-failure
     let fd;
     try {
@@ -565,10 +564,9 @@ app.get("/dcs-install/webgui-bundle", checkToken, asyncHandler(async (req, res) 
 // relayed through the auth-gate since this host has no internet access
 // see docs/Why.md#why-does-the-auth-gate-relay-the-agents-update
 
-// keyRotationConstants.js and keyRotationVerify.js are both
-// side-effect-free, unlike keyRotation.js itself, which pulls in
-// db.js's native sqlite, wrong for this standalone exe, see
-// docs/Why.md#why-does-the-agent-verify-the-staged-builds-signature-itself
+// side-effect-free, unlike keyRotation.js, which pulls in db.js's
+// native sqlite, wrong for this standalone exe
+// see docs/Why.md#why-does-the-agent-verify-the-staged-builds-signature-itself
 const { PRIMARY_PUBLIC_KEY_PEM, SECONDARY_PUBLIC_KEY_PEM, INITIAL_KEY_ROTATED_AT } = require("./keyRotationConstants");
 const { verifyKeyState } = require("./keyRotationVerify");
 
@@ -656,8 +654,7 @@ function readActiveAgentSlot() {
 }
 
 // a separate route rather than a header on /self-update/stage: the
-// full rotation history is unbounded and would eventually outgrow
-// node's default header-size limit
+// full rotation history is unbounded, outgrowing a header's limit
 // see docs/Why.md#why-does-relayagentupdate-post-the-key-state-history-instead-of-heading-it
 app.post("/self-update/key-state", checkToken, express.json({ limit: "1mb" }), asyncHandler(async (req, res) => {
   const { history } = req.body;
@@ -666,9 +663,8 @@ app.post("/self-update/key-state", checkToken, express.json({ limit: "1mb" }), a
   res.json({ ok: true });
 }));
 
-// the staged build arrives as a raw binary body, not multipart
-// fixed, independent of MAX_MISSION_BYTES, so a staged agent.exe can't
-// fail just because an admin capped missions smaller than the exe
+// the staged build arrives as a raw binary body, not multipart, under
+// its own fixed byte limit, independent of MAX_MISSION_BYTES
 // see docs/Why.md#why-does-the-agents-self-update-upload-limit-have-its-own-fixed-constant
 const MAX_SELF_UPDATE_BYTES = 150 * 1024 * 1024;
 const selfUpdateUpload = express.raw({ type: "application/octet-stream", limit: MAX_SELF_UPDATE_BYTES });
@@ -709,9 +705,8 @@ app.post("/self-update/stage", checkToken, selfUpdateUpload, asyncHandler(async 
     return res.status(400).send(`sha256 mismatch (expected ${agentEntry.sha256}, got ${actualSha256}).`);
   }
 
-  // the gate's own downgrade guard protects only callers that go
-  // through it; a validly signed old manifest must still be rejected
-  // here, with 409 (not 400) marking it a stale conflict, not a mistake
+  // the gate's own downgrade guard only protects callers going through
+  // it; 409 (not 400) marks a validly signed old manifest as stale
   // see docs/Why.md#why-does-the-agent-also-check-the-offered-version-at-self-updatestage
   if (!isVersionGreater(signed.version, AGENT_VERSION)) {
     return res.status(409).send(`Offered version ${signed.version} is not newer than the current ${AGENT_VERSION}, refusing to stage.`);

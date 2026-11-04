@@ -602,9 +602,8 @@ serversRouter.get("/webgui-sync", (req, res) => {
   res.send(views.webguiSyncPage({ admin: req.admin, servers: serversDb.getAllServers(), ...flash.readFlash(req, res) }));
 });
 
-// true only while this process's own webgui-sync is still running;
-// swapDirectoryInto has no lock of its own, so two concurrent confirms
-// would otherwise interleave and strand a swap-backup directory
+// true only while this process's own webgui-sync is still running,
+// so two concurrent confirms can't interleave and strand a backup dir
 // see docs/Why.md#why-does-webgui-syncconfirm-guard-against-a-concurrent-sync
 let webguiSyncInFlight = false;
 
@@ -1013,8 +1012,7 @@ app.post(
       res.set("Content-Type", agentRes.headers.get("content-type") || "application/zip");
       if (disposition) res.set("Content-Disposition", disposition);
       // pipeline() destroys res itself on a source error, even before
-      // the first byte, so this .catch only resets the connection,
-      // never tries to reply on an already-destroyed res
+      // the first byte, so this .catch only resets the connection
       // see docs/Why.md#why-does-the-download-handler-remove-its-own-content-type-header-on-failure
       await pipeline(Readable.fromWeb(agentRes.body), res).catch((err) => res.destroy(err));
     } catch (err) {
@@ -1096,9 +1094,8 @@ const webguiRoot = stateDir.WEBGUI_STATIC_PATH;
 // see docs/Why.md#why-does-the-bootstrap-injection-match-the-script-tag-with-a-regex
 const APP_JS_SCRIPT_RE = /<script\s+src=["']?js\/app\.js["']?\s*>\s*<\/script>/;
 
-// read index.html, returning null (with a console.warn) only when
-// it's simply missing; any other read error (permissions, wrong
-// type) is thrown, left for each caller to handle on its own
+// returns null (with a console.warn) only when index.html is simply
+// missing; any other read error is thrown, left for each caller
 // see docs/Why.md#why-does-loadwebguiindextemplate-throw-on-anything-but-a-missing-file
 function loadWebguiIndexTemplate(root) {
   let template;
