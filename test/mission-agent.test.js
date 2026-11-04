@@ -711,6 +711,23 @@ test("download Content-Disposition carries an ascii fallback and the real UTF-8 
   assert.match(disposition, new RegExp(`filename\\*=UTF-8''${encodeURIComponent(name)}`), "the extended value must carry the real name, percent-encoded");
 });
 
+test("download Content-Disposition percent-encodes the parens encodeURIComponent leaves unescaped", async () => {
+  const instance = "Example_DownloadParensName";
+  const missionsDir = path.join(instanceDir(instance), "Missions");
+  fs.mkdirSync(missionsDir, { recursive: true });
+  const name = "mission(1).miz";
+  fs.writeFileSync(path.join(missionsDir, name), "collision-renamed mission bytes");
+
+  const res = await fetch(`${base}/missions/${instance}/download`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ missions: [name] }),
+  });
+  assert.equal(res.status, 200);
+  const disposition = res.headers.get("content-disposition") || "";
+  assert.match(disposition, /filename\*=UTF-8''mission%281%29\.miz/, "( and ) must be percent-encoded, not left as-is by encodeURIComponent");
+});
+
 test("download of multiple selected missions bundles them into one zip", async () => {
   const instance = "Example_DownloadMulti";
   const missionsDir = path.join(instanceDir(instance), "Missions");

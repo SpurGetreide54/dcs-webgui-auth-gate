@@ -223,7 +223,9 @@ async function claimMissionName(targetDir, tmpPath, safeName) {
 // see docs/Why.md#why-does-content-disposition-carry-two-filenames
 function contentDispositionValue(filename) {
   const asciiFallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/[\\"]/g, "\\$&");
-  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  // encodeURIComponent leaves ' ( ) * as-is; RFC 5987's attr-char excludes them
+  const rfc5987Name = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${rfc5987Name}`;
 }
 
 // missions arrive in memory, then get written to disk atomically
