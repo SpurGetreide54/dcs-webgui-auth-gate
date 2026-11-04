@@ -292,7 +292,9 @@ app.get("/missions/:instanceName", checkToken, requireInstanceDir, asyncHandler(
 }));
 
 app.post("/missions/:instanceName/download", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
-  const names = Array.isArray(req.body?.missions) ? req.body.missions : [];
+  // same dedupe as the trash route below, so a repeated name can't
+  // make archive.file() write the same zip entry twice
+  const names = [...new Set(Array.isArray(req.body?.missions) ? req.body.missions : [])];
   if (names.length === 0) return res.status(400).send("No missions named.");
 
   const targetDir = missionsDir(req.instanceDir);

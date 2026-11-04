@@ -751,6 +751,24 @@ test("download of multiple selected missions bundles them into one zip", async (
   assert.ok(body.includes("bravo bytes"), "zip must contain bravo.miz's content");
 });
 
+test("download dedupes a repeated name instead of writing a duplicate zip entry", async () => {
+  const instance = "Example_DownloadRepeatedName";
+  const missionsDir = path.join(instanceDir(instance), "Missions");
+  fs.mkdirSync(missionsDir, { recursive: true });
+  fs.writeFileSync(path.join(missionsDir, "only.miz"), "only bytes");
+
+  const res = await fetch(`${base}/missions/${instance}/download`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ missions: ["only.miz", "only.miz"] }),
+  });
+  assert.equal(res.status, 200);
+  // a single name left after dedup takes the single-file branch: the
+  // raw .miz streamed back, not a one-entry missions.zip
+  assert.match(res.headers.get("content-disposition") || "", /filename="only\.miz"/);
+  assert.equal(await res.text(), "only bytes");
+});
+
 test("download: a file removed right as archiver opens it resets the connection instead of a corrupt 200", async () => {
   const instance = "Example_DownloadZipFailsMidBuild";
   const missionsDir = path.join(instanceDir(instance), "Missions");
