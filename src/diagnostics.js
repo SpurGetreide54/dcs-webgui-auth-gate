@@ -20,6 +20,9 @@ const ROLLBACK_LOG_SCAN_BYTES = 256 * 1024;
 // scripts/systemd/dcs-webgui-auth-gate-rollback.service
 const ROLLBACK_LOG_MARKER = "Rolled back: active-slot";
 
+// readable names for failed_checks entries, on the /admin/diag issue row
+const FAILED_CHECK_LABELS = { mission_agent: "mission-agent", rollback: "rollback-log scan", webgui_static: "webgui-static" };
+
 // section: diagnostics_state, the display-only cache of every check
 
 // read the single diagnostics_state row
@@ -115,22 +118,37 @@ function recordDeprecatedEnvVarsOnce() {
 
 // section: the periodic check cycle, this app's own poller shape
 
-// runs every check above except the startup-only env-var one,
-// swallowing (not throwing) any single check's own failure
+// runs every check above except the startup-only env-var one, each in
+// its own try: a throwing check keeps its last-known value and is
+// named in failed_checks, instead of blocking the other checks' results
 async function runDiagnosticsCheck() {
   const now = new Date().toISOString();
+  const failedChecks = [];
+  const fields = { last_checked_at: now };
+
   try {
-    const missionAgentStatus = await checkMissionAgent();
-    checkRollback();
-    updateDiagnosticsState({
-      last_checked_at: now,
-      mission_agent_status: missionAgentStatus,
-      webgui_static_empty: checkWebguiStaticEmpty() ? 1 : 0,
-    });
+    fields.mission_agent_status = await checkMissionAgent();
   } catch (err) {
-    console.warn(`Diagnostics check failed: ${err.message}`);
-    updateDiagnosticsState({ last_checked_at: now });
+    console.warn(`Diagnostics: mission-agent check failed: ${err.message}`);
+    failedChecks.push("mission_agent");
   }
+
+  try {
+    checkRollback();
+  } catch (err) {
+    console.warn(`Diagnostics: rollback check failed: ${err.message}`);
+    failedChecks.push("rollback");
+  }
+
+  try {
+    fields.webgui_static_empty = checkWebguiStaticEmpty() ? 1 : 0;
+  } catch (err) {
+    console.warn(`Diagnostics: webgui-static check failed: ${err.message}`);
+    failedChecks.push("webgui_static");
+  }
+
+  fields.failed_checks = failedChecks.join(",");
+  updateDiagnosticsState(fields);
 }
 
 // start the periodic background poll, immediate first run, never
@@ -228,6 +246,18 @@ function getActiveIssues({ updateState, updateCheckIntervalMs, staleMultiplier }
       severity: "warning",
       message: `Deprecated env var(s) still set: ${state.deprecated_env_vars_detected}.`,
       link: "Configuration.md#deprecated-still-work",
+      seen: false,
+    });
+  }
+
+  // one row per check that threw on the last run; its other fields
+  // above still show whatever that check last reported successfully
+  for (const checkName of state.failed_checks ? state.failed_checks.split(",") : []) {
+    issues.push({
+      key: `check_failed_${checkName}`,
+      severity: "warning",
+      message: `The ${FAILED_CHECK_LABELS[checkName] || checkName} diagnostics check failed on its last run; see the server log.`,
+      link: "Troubleshooting.md#a-diagnostics-check-failed-on-its-last-run",
       seen: false,
     });
   }

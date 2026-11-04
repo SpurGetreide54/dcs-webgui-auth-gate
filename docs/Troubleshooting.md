@@ -96,3 +96,12 @@ flips the slot the gate wrote to, not the one the launcher
 reads.<br>Set `AUTH_GATE_STATE_DIR` in `.env`, see
 [Configuration](Configuration.md#auth-gate-srcserverjs). The sidebar
 diagnostics panel also flags this before you ever click "Update now".
+
+## A diagnostics check failed on its last run
+
+One of the periodic checks behind `/admin/diag` (mission-agent,
+rollback-log scan, or webgui-static) threw instead of completing, most
+often an unreadable file or a permissions problem.<br>Check the
+server's own log for the exact error, right after a line starting
+"Diagnostics: ". The issue clears itself once that check succeeds
+again; it does not need dismissing by hand.

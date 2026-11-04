@@ -61,6 +61,7 @@ test("getDiagnosticsState starts seeded with every column empty/zero", () => {
   assert.equal(state.rollback_detected_at, null);
   assert.equal(state.webgui_static_empty, 0);
   assert.equal(state.deprecated_env_vars_detected, "");
+  assert.equal(state.failed_checks, "");
 });
 
 test("checkMissionAgent: not_configured when the url/token env vars are empty", async () => {
@@ -280,14 +281,29 @@ test("getActiveIssues flags active_slot_path_mismatch when neither AUTH_GATE_STA
   }
 });
 
-test("runDiagnosticsCheck records last_checked_at even when an individual check throws", async () => {
+test("runDiagnosticsCheck records last_checked_at and failed_checks, but keeps the other checks' own results, when one check throws", async () => {
+  delete process.env.WEBGUI_STATIC_PATH;
+  const before = freshDiagnostics();
+  // a real run first, so mission_agent_status has a known, non-null value
+  await before.runDiagnosticsCheck();
+  const priorState = before.getDiagnosticsState();
+
   process.env.WEBGUI_STATIC_PATH = "/dev/null/not-a-real-parent-dir/webgui-static";
   const fresh = freshDiagnostics();
   await fresh.runDiagnosticsCheck();
   // /dev/null as a path component makes readdirSync throw ENOTDIR,
   // not ENOENT, so checkWebguiStaticEmpty's own re-throw exercises
-  // runDiagnosticsCheck's outer catch, not checkWebguiStaticEmpty's own
+  // runDiagnosticsCheck's own per-check catch for it
   const state = fresh.getDiagnosticsState();
   assert.ok(state.last_checked_at, "the attempt must still be recorded even though a check failed");
+  assert.notEqual(state.last_checked_at, priorState.last_checked_at);
+  assert.equal(state.webgui_static_empty, priorState.webgui_static_empty, "a throwing check must keep its last-known value, not reset it");
+  assert.equal(state.mission_agent_status, priorState.mission_agent_status, "an unrelated, successful check's result must be unaffected");
+  assert.equal(state.failed_checks, "webgui_static");
+
+  const updateState = { last_succeeded_at: new Date().toISOString() };
+  const issues = fresh.getActiveIssues({ updateState, updateCheckIntervalMs: 60 * 60 * 1000, staleMultiplier: 3 });
+  assert.ok(issues.some((i) => i.key === "check_failed_webgui_static"), "a failed check must surface as its own issue row");
+
   delete process.env.WEBGUI_STATIC_PATH;
 });

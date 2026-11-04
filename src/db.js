@@ -121,7 +121,12 @@ db.exec(`
     webgui_static_empty INTEGER NOT NULL DEFAULT 0,
 
     -- env vars read once at process startup, never rechecked until restart
-    deprecated_env_vars_detected TEXT NOT NULL DEFAULT ''
+    deprecated_env_vars_detected TEXT NOT NULL DEFAULT '',
+
+    -- comma-separated names of checks that threw on the last run,
+    -- recomputed fresh each run, see
+    -- docs/Why.md#why-does-a-failed-diagnostics-check-get-its-own-issue-row
+    failed_checks TEXT NOT NULL DEFAULT ''
   );
 
   -- single row, same id = 1 convention, the self-update signing-key
@@ -193,6 +198,11 @@ addColumnIfMissing("update_state", "update_triggered_at", "TEXT");
 // last_checked_at so a check that fails every time doesn't look fresh
 // see docs/Why.md#why-does-update_state-track-last_succeeded_at-separately-from-last_checked_at
 addColumnIfMissing("update_state", "last_succeeded_at", "TEXT");
+
+// guarded migration adding failed_checks, so a throwing check surfaces
+// its own issue row instead of silently keeping a stale value
+// see docs/Why.md#why-does-a-failed-diagnostics-check-get-its-own-issue-row
+addColumnIfMissing("diagnostics_state", "failed_checks", "TEXT NOT NULL DEFAULT ''");
 
 // expose the open, migrated database connection to every other module
 module.exports = db;

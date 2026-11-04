@@ -370,6 +370,19 @@ Marking it dismissed reuses the same field an admin's own manual
 dismiss already writes, keeping the history intact through the one
 state transition the diagnostics table already has.
 
+## Why does a failed diagnostics check get its own issue row?
+
+`runDiagnosticsCheck` used to persist all three checks' results in
+one `updateDiagnosticsState` call inside one outer `try`, so one check
+throwing (an unreadable log, a permissions error on `WEBGUI_STATIC_PATH`)
+discarded the other checks' fresh results too, leaving every field at
+whatever it was on the last successful run with no sign anything had
+failed.<br>Each check now runs in its own `try`, so only the checks
+that actually ran this cycle update their own field; a throwing
+check's name goes into `failed_checks` (recomputed fresh each run, not
+accumulated) instead, surfacing as its own issue row on `/admin/diag`
+until it stops throwing.
+
 ## Why is signed_updates.json the trust root instead of GitHub itself?
 
 It's attached as a release asset on GitHub, signed with an Ed25519
