@@ -17,6 +17,7 @@ const archiver = require("archiver");
 const { isVersionGreater } = require("./versionCompare");
 const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { otherSlot } = require("./activeSlot");
+const { readTailEntries } = require("./logTail");
 
 // __AGENT_VERSION__ is baked in at build time by build-agent-exe.sh's
 // esbuild --define; unbundled (tests, local dev under node) falls
@@ -49,6 +50,8 @@ const SAVED_GAMES_ROOT = process.env.DCS_SAVED_GAMES_ROOT;
 // installdir\agent.log explicitly, the same path nssm already writes to
 const AGENT_LOG_FILE = process.env.AGENT_LOG_FILE || path.join(path.dirname(process.execPath), "agent.log");
 const MAX_LOG_READ_LINES = 1000;
+// comfortably above 1000 lines * well-under-300-bytes-each in this format
+const AGENT_LOG_TAIL_BYTES = 512 * 1024;
 
 // resolve this agent's own bearer token, generating and persisting
 // one on first start if none was given
@@ -759,14 +762,18 @@ app.post("/self-update/commit", checkToken, asyncHandler(async (req, res) => {
 // actually writes and rotates agent_log_file, this just reads it back
 
 app.get("/logs", checkToken, asyncHandler(async (req, res) => {
-  let raw;
+  let entries;
   try {
-    raw = await fs.readFile(AGENT_LOG_FILE, "utf8");
+    entries = readTailEntries(AGENT_LOG_FILE, AGENT_LOG_TAIL_BYTES);
   } catch (err) {
-    if (err.code === "ENOENT") return res.type("text/plain").send("");
     return res.status(500).send(`Could not read ${AGENT_LOG_FILE}: ${err.message}`);
   }
-  const lines = raw.split("\n").filter(Boolean).slice(-MAX_LOG_READ_LINES);
+  // a parsed line reconstructs byte-for-byte for the raw-fallback case,
+  // and to an equivalent ndjson line otherwise, so the client still
+  // gets one ndjson (or raw) line per entry
+  const lines = entries
+    .slice(-MAX_LOG_READ_LINES)
+    .map((e) => (e.level === "raw" ? e.msg : JSON.stringify({ t: e.t, level: e.level, msg: e.msg })));
   res.type("text/plain").send(lines.join("\n"));
 }));
 

@@ -679,11 +679,22 @@ split the suffix back off.
 
 ## Why does agent.js duplicate appLog.js's log format instead of importing it?
 
-This file builds standalone into `agent.exe` with zero dependency on
-`src/`, the same isolation `resolveAgentToken()` relies on.<br>Only
-what gets printed changes here, NSSM's own `AppStdout`/`AppStderr`
-redirection (`install.ps1`) still does the actual writing and
-rotation, unchanged.
+This covers the *write* side only: `installConsoleCapture` here keeps
+its own copy of appLog.js's ndjson shape rather than requiring
+`appLog.js`, since `appLog.js` runs `fs.mkdirSync` at module load, a
+side effect this agent must not trigger.<br>NSSM's own
+`AppStdout`/`AppStderr` redirection (`install.ps1`) still does the
+actual writing and rotation, unchanged.
+
+## Why does agent.js's GET /logs use logTail.js instead of appLog.js?
+
+The *read* side has no such side effect, so `readTailEntries` and
+`parseLogLine` live in `logTail.js`, a module with no top-level code,
+required by both `appLog.js` and `agent.js`.<br>`GET /logs` reads only
+`AGENT_LOG_TAIL_BYTES` (512 KiB, comfortably above 1000 lines in this
+format) instead of the whole file, the same reasoning as
+`checkRollback` above, then re-renders each parsed entry back into an
+ndjson (or raw, for an unparseable line) line for the response.
 
 ## Why does the agent persist its own generated token instead of requiring one upfront?
 
