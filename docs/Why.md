@@ -277,6 +277,18 @@ would get `undefined` and never match.<br>Left unfixed, the accounts
 page rendered every checkbox as unchecked, regardless of the real
 grant.
 
+## Why does My account filter to accessible servers instead of getAllServers?
+
+`loadAccountsPageData` used to pass every server system-wide into
+`myAccountPage` for a non-site-admin, same as the site-admin
+roster.<br>That page renders one column per server with every
+permission box, ticked or not, so a restricted admin saw (and could
+tell the name of) servers they have no grant on at all, the one page
+inconsistent with the dashboard's own filtering.<br>`getAccessibleServers`
+already returns the full server row joined with this admin's own
+grants, so it now doubles as both `own.access` and the server list
+itself; no second query needed.
+
 ## Why are there two ways to set an admin's permissions?
 
 `setAccess` replaces a row's whole permission set at once, used only

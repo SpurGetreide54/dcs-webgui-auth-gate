@@ -484,6 +484,8 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
     assert.match(myAccountHtml, /My account/);
     assert.match(myAccountHtml, />serveradmin</);
     assert.doesNotMatch(myAccountHtml, />siteadmin</, "My account must show only the logged-in admin's own row, not the full roster");
+    assert.match(myAccountHtml, /Example Server - Training/, "an accessible server must still have its own column");
+    assert.doesNotMatch(myAccountHtml, /Example Server - Community 1/, "a server this admin has no access to must not be listed at all");
     assert.doesNotMatch(myAccountHtml, /Site admin/, "read-only view must not show the Site admin column");
     assert.doesNotMatch(myAccountHtml, /Add account/, "a non-site-admin must not see account creation");
     assert.match(myAccountHtml, /Change password/);

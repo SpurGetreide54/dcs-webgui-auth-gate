@@ -235,11 +235,15 @@ const accountsRouter = express.Router();
 
 // load this request's own view of the accounts page (site admin or not)
 function loadAccountsPageData(req, { error, notice, inviteUrl } = {}) {
-  const servers = serversDb.getAllServers();
   if (!req.admin.can_manage_accounts) {
-    const own = { username: req.admin.username, access: serversDb.getAccessibleServers(req.admin.id) };
-    return views.accountsPage({ admin: req.admin, own, servers, error, notice });
+    // the own-account page only ever renders this admin's own grants,
+    // so the server list itself must match, not every server system-wide
+    // see docs/Why.md#why-does-my-account-filter-to-accessible-servers-instead-of-getallservers
+    const access = serversDb.getAccessibleServers(req.admin.id);
+    const own = { username: req.admin.username, access };
+    return views.accountsPage({ admin: req.admin, own, servers: access, error, notice });
   }
+  const servers = serversDb.getAllServers();
   invitesDb.pruneExpired();
   const admins = db.prepare("SELECT id, username, can_manage_accounts FROM admins ORDER BY id").all();
   const accessByAdmin = serversDb.getAccessibleServersBatch(admins.map((a) => a.id));
