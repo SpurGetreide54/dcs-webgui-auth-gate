@@ -457,7 +457,8 @@ serversRouter.post("/", express.urlencoded({ extended: false }), (req, res) => {
     db.prepare("INSERT INTO servers (slug, name, instance_name, dcs_install_path) VALUES (?, ?, ?, ?)").run(slug, name, instance_name, installPath);
   } catch (err) {
     if (err.code !== "SQLITE_CONSTRAINT_UNIQUE") throw err;
-    flash.setFlash(res, { error: "That slug is already in use." });
+    const isInstanceNameClash = err.message.includes("servers.instance_name");
+    flash.setFlash(res, { error: isInstanceNameClash ? "That instance name is already in use by another server." : "That slug is already in use." });
     return res.redirect("/admin/servers");
   }
   flash.setFlash(res, {
@@ -484,7 +485,13 @@ serversRouter.post("/:id", express.urlencoded({ extended: false }), (req, res) =
   }
   const installPath = dcs_install_path && dcs_install_path.trim() ? dcs_install_path.trim() : null;
 
-  db.prepare("UPDATE servers SET name = ?, instance_name = ?, dcs_install_path = ? WHERE id = ?").run(name, instance_name, installPath, targetId);
+  try {
+    db.prepare("UPDATE servers SET name = ?, instance_name = ?, dcs_install_path = ? WHERE id = ?").run(name, instance_name, installPath, targetId);
+  } catch (err) {
+    if (err.code !== "SQLITE_CONSTRAINT_UNIQUE") throw err;
+    flash.setFlash(res, { error: "That instance name is already in use by another server." });
+    return res.redirect("/admin/servers");
+  }
   res.redirect("/admin/servers");
 });
 

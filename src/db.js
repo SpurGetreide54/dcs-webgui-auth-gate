@@ -179,6 +179,23 @@ function addColumnIfMissing(table, column, definition) {
   addColumnIfMissing("servers", "dcs_install_path", "TEXT");
 }
 
+// guarded migration adding a unique index on instance_name: two rows
+// naming the same DCS instance silently share one port/mission folder
+// see docs/Why.md#why-is-instance_name-backed-by-a-unique-index-instead-of-a-column-constraint
+{
+  const hasIndex = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'servers_instance_name_unique'").get();
+  if (!hasIndex) {
+    const duplicates = db.prepare("SELECT instance_name FROM servers GROUP BY instance_name HAVING COUNT(*) > 1").all();
+    if (duplicates.length > 0) {
+      console.warn(
+        `Skipping the servers.instance_name unique index: duplicate value(s) found (${duplicates.map((d) => d.instance_name).join(", ")}). Rename the duplicates, then restart to apply it.`
+      );
+    } else {
+      db.exec("CREATE UNIQUE INDEX servers_instance_name_unique ON servers(instance_name)");
+    }
+  }
+}
+
 // guarded migration adding view/download/delete as their own columns
 // see docs/Why.md#why-does-the-permission-migration-backfill-from-can_upload_missions
 for (const table of ["admin_server_access", "invite_server_access"]) {

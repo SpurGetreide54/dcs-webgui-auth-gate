@@ -303,6 +303,17 @@ an admin picks what to act on, not just how a view-only admin reads
 it.<br>`upload`'s own form stays gated on `canUpload` alone; it needs
 no list.
 
+## Why is instance_name backed by a unique index instead of a column constraint?
+
+sqlite has no `ALTER TABLE ... ADD CONSTRAINT`, so a `UNIQUE` added to
+an existing column (the way `slug` already had it from the table's
+first version) isn't possible once the column already
+exists.<br>A `CREATE UNIQUE INDEX` does the same job and can be added
+later, guarded the same way every other migration here is: if any
+duplicate `instance_name` already exists, the index is skipped (with a
+`console.warn` naming the duplicates) rather than failing boot, and
+picked up automatically on the next restart once they're renamed.
+
 ## Why does the permission migration backfill from can_upload_missions?
 
 Adding the `can_view_missions`/`can_download_missions`/`can_delete_missions`
