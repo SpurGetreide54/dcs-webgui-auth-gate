@@ -7,10 +7,25 @@ const { execFileSync } = require("node:child_process");
 
 const SCRIPT_PATH = path.join(__dirname, "..", "scripts", "systemd", "dcs-webgui-auth-gate-rollback.sh");
 
+const INSTALL_SCRIPT_PATH = path.join(__dirname, "..", "scripts", "linux", "install.sh");
+
+// stands in for runuser, which only root may call: records the account
+// asked for, then runs the command as the current user
+const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-script-stub-"));
+fs.writeFileSync(
+  path.join(stubDir, "runuser"),
+  '#!/bin/sh\n[ -z "${RUNUSER_STUB_LOG:-}" ] || echo "$2" >> "$RUNUSER_STUB_LOG"\n[ -z "${RUNUSER_STUB_FAIL:-}" ] || exit 1\nshift 3\nexec "$@"\n',
+  { mode: 0o755 }
+);
+test.after(() => fs.rmSync(stubDir, { recursive: true, force: true }));
+
 // ROLLBACK_SKIP_RESTART is always set here: a test invoking this
 // script directly must never reach the real systemctl commands
-function runRollbackScript(env) {
-  return execFileSync("sh", [SCRIPT_PATH], { env: { ...process.env, ROLLBACK_SKIP_RESTART: "1", ...env }, encoding: "utf8" });
+function runRollbackScript(env, scriptPath = SCRIPT_PATH) {
+  return execFileSync("sh", [scriptPath], {
+    env: { ...process.env, PATH: `${stubDir}${path.delimiter}${process.env.PATH}`, ROLLBACK_SKIP_RESTART: "1", ...env },
+    encoding: "utf8",
+  });
 }
 
 test("the extracted rollback script flips the state file and writes one well-formed JSON log line", () => {
@@ -88,22 +103,41 @@ test("a state file that is a symlink is replaced by a plain file, leaving the sy
   }
 });
 
-test("a symlink planted at the old predictable tmp-file name is never touched: mktemp's random name doesn't collide with a guess", () => {
+test("the new slot is written as the service account install.sh was given", () => {
+  const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-script-test-"));
+  try {
+    const stateFile = path.join(scratchDir, "active-slot");
+    const stubLog = path.join(scratchDir, "runuser.log");
+    const installedScript = path.join(scratchDir, "rollback.sh");
+    fs.writeFileSync(stateFile, "a");
+    // apply install.sh's own sed rule, so the two files can't drift apart
+    const rule = fs.readFileSync(INSTALL_SCRIPT_PATH, "utf8").match(/-e "(s#\^SERVICE_ACCOUNT=[^"]*)"/)[1];
+    const rewritten = execFileSync("sed", ["-e", rule.replace("$SERVICE_ACCOUNT", "custom-account"), SCRIPT_PATH]);
+    fs.writeFileSync(installedScript, rewritten);
+
+    runRollbackScript(
+      { ROLLBACK_STATE_FILE_OVERRIDE: stateFile, ROLLBACK_LOG_FILE_OVERRIDE: path.join(scratchDir, "auth-gate.log"), RUNUSER_STUB_LOG: stubLog },
+      installedScript
+    );
+
+    assert.equal(fs.readFileSync(stubLog, "utf8"), "custom-account\n");
+    assert.equal(fs.readFileSync(stateFile, "utf8"), "b");
+  } finally {
+    fs.rmSync(scratchDir, { recursive: true, force: true });
+  }
+});
+
+test("a failing runuser stops the rollback before the state file or the log changes", () => {
   const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "rollback-script-test-"));
   try {
     const stateFile = path.join(scratchDir, "active-slot");
     const logFile = path.join(scratchDir, "auth-gate.log");
     fs.writeFileSync(stateFile, "a");
-    // the pattern this script used before this fix (active-slot.$$.tmp);
-    // a compromised service account guesses this script's own pid
-    const plantedTarget = path.join(scratchDir, "some-other-root-file");
-    fs.writeFileSync(plantedTarget, "untouched");
-    fs.symlinkSync(plantedTarget, `${stateFile}.${process.pid}.tmp`);
 
-    runRollbackScript({ ROLLBACK_STATE_FILE_OVERRIDE: stateFile, ROLLBACK_LOG_FILE_OVERRIDE: logFile });
+    assert.throws(() => runRollbackScript({ ROLLBACK_STATE_FILE_OVERRIDE: stateFile, ROLLBACK_LOG_FILE_OVERRIDE: logFile, RUNUSER_STUB_FAIL: "1" }));
 
-    assert.equal(fs.readFileSync(stateFile, "utf8"), "b", "the real rollback must still succeed despite the planted symlink");
-    assert.equal(fs.readFileSync(plantedTarget, "utf8"), "untouched", "the planted symlink's target must never be written to");
+    assert.equal(fs.readFileSync(stateFile, "utf8"), "a");
+    assert.equal(fs.existsSync(logFile), false);
   } finally {
     fs.rmSync(scratchDir, { recursive: true, force: true });
   }

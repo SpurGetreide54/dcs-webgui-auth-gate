@@ -11,6 +11,8 @@ STATE_FILE=/var/www/dcs-webgui-auth-gate/active-slot
 STATE_FILE="${ROLLBACK_STATE_FILE_OVERRIDE:-$STATE_FILE}"
 LOG_FILE=/var/www/dcs-webgui-auth-gate/auth-gate.log
 LOG_FILE="${ROLLBACK_LOG_FILE_OVERRIDE:-$LOG_FILE}"
+# the account the service runs as, install.sh rewrites it like the paths
+SERVICE_ACCOUNT=dcs-webgui-auth-gate
 
 # the service account owns this file; tolerate garbage the same way
 # readActiveSlot does, so an injected value never reaches NEW or the log line
@@ -22,12 +24,10 @@ case "$CURRENT" in
 esac
 if [ "$CURRENT" = "a" ]; then NEW=b; else NEW=a; fi
 
-# mktemp creates the file atomically, refusing to follow a planted
-# symlink, unlike the predictable name and `>` this used to use
-# see docs/Why.md#why-does-the-rollback-script-use-mktemp-instead-of-noclobber
-TMP_STATE_FILE=$(mktemp "$(dirname "$STATE_FILE")/active-slot.XXXXXX")
-printf %s "$NEW" > "$TMP_STATE_FILE"
-mv "$TMP_STATE_FILE" "$STATE_FILE"
+# written as the service account, so root never writes into a dir that
+# account controls, and the gate can still read the result
+# see docs/Why.md#why-does-the-rollback-script-write-active-slot-as-the-service-account
+runuser -u "$SERVICE_ACCOUNT" -- sh -c 'printf %s "$1" > "$2.tmp" && mv "$2.tmp" "$2"' sh "$NEW" "$STATE_FILE"
 echo "Rolled back: active-slot $CURRENT -> $NEW"
 
 # `>>` would follow a symlink and write through it as root; refusing

@@ -1795,8 +1795,8 @@ rollback. The fix narrows `active-slot`'s value to `a`/`b` (anything
 else maps to `a`, the same tolerant default `readActiveSlot` already
 used), writes it through a tmp-file-plus-rename (`rename(2)` replaces
 a symlink's own directory entry instead of following it, unlike `>`;
-see "Why does the rollback script use mktemp instead of noclobber?"
-below for how the tmp file itself is created), and refuses the log
+see "Why does the rollback script write active-slot as the service account?"
+below for who does that write), and refuses the log
 append outright when the log path is a symlink. The log-append check
 is still a check-then-write race in POSIX `sh` — no atomic "append if
 not a symlink" exists — so it narrows the window rather than closing
@@ -1804,21 +1804,20 @@ it; closing it fully would mean moving off a plain log file, which
 `checkRollback`'s own marker scan still depends on, a larger redesign
 kept out of this fix's scope.
 
-## Why does the rollback script use mktemp instead of noclobber?
+## Why does the rollback script write active-slot as the service account?
 
-The tmp-file-plus-rename above still wrote the tmp file itself with a
-predictable `$STATE_FILE.$$.tmp` name through `>`, which follows a
-symlink. The service account owns the state dir, so it can pre-create
-that path for a range of likely pids as symlinks to a root-owned file, so the next automatic rollback truncates
-and writes one byte to it as root.<br>`mktemp` creates its file with a
-random suffix and atomically (`O_CREAT|O_EXCL`, refusing to follow or
-overwrite anything already at that exact path, symlink or
-not).<br>`sh`'s `set -C` (noclobber) was the other option, but its
-behavior against a *dangling* symlink target is POSIX-implementation-defined,
-where `mktemp` is portable; this is the first use of either in this
-repo's scripts. If `mktemp` itself fails, the script's own `set -eu`
-already aborts the rollback rather than falling back to some other
-temp path.
+The tmp-file-plus-rename above still wrote the tmp file as root, under
+a predictable name, through `>`, which follows a symlink. The service
+account owns the state dir, so it could plant symlinks at likely names
+and have the next automatic rollback overwrite a root-owned file.<br>The
+script now does that write through `runuser` as the service account. A
+planted symlink can then only reach what that account could already
+write.<br>It also keeps `active-slot` owned by the account that has to
+read it.<br>Creating the tmp file with `mktemp` as root was tried and
+dropped: `mktemp` creates mode 0600, which left `active-slot`
+unreadable to the service, and root would still be writing into a dir
+the account controls.<br>If `runuser` fails, for example on a wrong
+`SERVICE_ACCOUNT`, `set -eu` stops the script before anything changes.
 
 ## Why does checkRollback read a byte tail instead of readRecentEntries?
 

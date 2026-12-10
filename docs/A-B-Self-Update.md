@@ -80,6 +80,11 @@ for every field it can be pre-seeded with, and
    `<AUTH_GATE_STATE_DIR>/auth-gate.log`). That script runs as root,
    separately from the main service, and cannot read `.env`.
 
+   The same script has a `SERVICE_ACCOUNT=` line. If your service runs
+   under another account than `dcs-webgui-auth-gate`, change it to
+   match, or the rollback fails. `scripts/linux/install.sh` fills in
+   all three lines itself.
+
    (The older `WEBGUI_STATIC_PATH`/`ACTIVE_SLOT_PATH`/
    `AUTH_GATE_LOG_PATH`/`SQLITE_PATH` vars still work individually
    instead, see [Configuration](Configuration.md), but a fresh setup
