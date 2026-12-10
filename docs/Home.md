@@ -30,6 +30,7 @@ Dynamics.<br>A deployer supplies their own legitimate copy.
 - [Roles and Permissions](Roles-and-Permissions.md): what an admin
   can and cannot do.
 - [A/B Self-Update](A-B-Self-Update.md): how updates apply themselves.
+- [Upgrading](Upgrading.md): releases that need manual steps.
 - [Testing](Testing.md): run the test suite.
 - [Troubleshooting](Troubleshooting.md): fix a specific symptom.
 - [FAQ](FAQ.md): why the app works the way it does.

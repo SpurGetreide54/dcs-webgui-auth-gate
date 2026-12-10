@@ -7,6 +7,7 @@
 - [Configuration](Configuration.md)
 - [Roles and Permissions](Roles-and-Permissions.md)
 - [A/B Self-Update](A-B-Self-Update.md)
+- [Upgrading](Upgrading.md)
 - [Testing](Testing.md)
 - [Troubleshooting](Troubleshooting.md)
 - [FAQ](FAQ.md)
