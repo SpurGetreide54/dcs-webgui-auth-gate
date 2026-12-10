@@ -101,7 +101,7 @@ diagnostics panel also flags this before you ever click "Update now".
 
 One of the periodic checks behind `/admin/diag` (mission-agent,
 rollback-log scan, or webgui-static) threw instead of completing, most
-often an unreadable file or a permissions problem.<br>Check the
-server's own log for the exact error, right after a line starting
-"Diagnostics: ". The issue clears itself once that check succeeds
-again; it does not need dismissing by hand.
+often an unreadable file or a permissions problem.<br>The server's own
+log has a line starting "Diagnostics: " that ends with the exact
+error. The issue clears itself once that check succeeds again; it does
+not need dismissing by hand.
