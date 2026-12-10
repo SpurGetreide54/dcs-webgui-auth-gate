@@ -27,7 +27,8 @@ sudo grep -E '^(SQLITE|ACTIVE_SLOT|WEBGUI_STATIC|AUTH_GATE_LOG)_PATH=' .env
 sudo find . -name auth-gate.sqlite -not -path '*/node_modules/*'
 ```
 
-All four variables should be set, to paths outside `releases/`.<br>
+All four variables should be set, to paths outside `releases/`. A
+relative path counts from the install directory.<br>
 `ACTIVE_SLOT_PATH` must be `/var/www/dcs-webgui-auth-gate/active-slot`.
 
 **If `SQLITE_PATH` is missing, or the database is under `releases/`,
@@ -81,7 +82,8 @@ It also sets `COOKIE_SECURE=true`, which needs HTTPS in front of the
 auth-gate.
 
 `/admin/diag` then lists your four path variables as deprecated. They
-still work. Leave them in place.
+still work. Leave them in place: without `SQLITE_PATH` the gate looks
+for the database in another place and starts with an empty one.
 
 ### 4. Run the installer on the Windows host
 
