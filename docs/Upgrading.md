@@ -67,10 +67,12 @@ Do not install the new mission-agent by hand before this step. The
 ### 3. Run the installer on the auth-gate VM
 
 The service files changed, and an update does not replace them.<br>
-Unpack `auth-gate-1.6.0-alpha.tar.gz` into an empty folder, then:
+The upgrade package holds only what the installer needs:
 
 ```
-cd <that folder>
+mkdir -p ~/auth-gate-upgrade
+cd ~/auth-gate-upgrade
+wget -nv -O- https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases/download/1.6.0-alpha/auth-gate-upgrade-1.6.0-alpha.tar.gz | tar -xz
 sudo sh scripts/linux/install.sh --short
 ```
 
@@ -98,8 +100,10 @@ in an administrator PowerShell:
 (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\DcsWebguiAgent\Parameters").AppEnvironmentExtra
 ```
 
-Then unpack `agent-1.6.0-alpha.zip` and run the installer in that
-folder, with the path that `DCS_SAVED_GAMES_ROOT` showed:
+Then download
+[agent-1.6.0-alpha.zip](https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases/download/1.6.0-alpha/agent-1.6.0-alpha.zip)
+and unpack it. Run the installer in that folder, with the path that
+`DCS_SAVED_GAMES_ROOT` showed:
 
 ```
 .\install.ps1 -DcsSavedGamesRoot "C:\Users\dcsservice\Saved Games"
@@ -157,8 +161,10 @@ The mission-agent stays on the new version. Missions still work.
 Use this when `/admin/update` cannot install a release, for example
 because it cannot verify the signature.
 
-Do [step 1](#1-check-where-your-data-is) first. Unpack the auth-gate
-archive into an empty folder, and replace `<that folder>` below:
+Do [step 1](#1-check-where-your-data-is) first. Unpack the full
+auth-gate archive of the release, for example
+[auth-gate-1.6.0-alpha.tar.gz](https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases/download/1.6.0-alpha/auth-gate-1.6.0-alpha.tar.gz),
+into an empty folder. Replace `<that folder>` below:
 
 ```
 cd /var/www/dcs-webgui-auth-gate
