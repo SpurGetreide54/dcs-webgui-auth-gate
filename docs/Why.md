@@ -1871,3 +1871,10 @@ one.<br>The self-update archive is unpacked without this filter: its
 hash is covered by the release signature, and `node_modules/.bin`
 holds links.
 
+## Why does package.json override minimatch under readdir-glob?
+
+`archiver` depends on `readdir-glob`, which pins `minimatch` 10, a
+version with open advisories. The override moves that one dependency to
+the patched 11.<br>The app never reaches this code, it only adds files
+by path. Remove the override once `readdir-glob` asks for 11 itself.
+

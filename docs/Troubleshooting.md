@@ -50,6 +50,12 @@ independently.<br>A fix to one does not cover the other.
 `webgui-sync` assumes a DCS install's WebGUI files sit directly under
 `<install path>\WebGUI`.
 
+## `webgui-sync` fails because the bundle holds a link
+
+The named file under `<install path>\WebGUI` is a symbolic link, a hard
+link or a junction. The gate does not accept links in a bundle.<br>Put
+a real copy of the file or folder in its place, then sync again.
+
 ## The update sidebar icon never appears, even after a real release
 
 To reach `/admin/update` regardless, pin it visible from
