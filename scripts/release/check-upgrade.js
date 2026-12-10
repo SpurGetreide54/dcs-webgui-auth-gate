@@ -1,9 +1,10 @@
 // tests the upgrade from the previous release, whose files are the baseline
 //
 // Usage:
-//   node scripts/release/check-upgrade.js code [--baseline <dir>]
-//   node scripts/release/check-upgrade.js manifest --manifest <file> [--baseline <dir>]
+//   node scripts/release/check-upgrade.js code [--baseline <dir> | --below <version>]
+//   node scripts/release/check-upgrade.js manifest --manifest <file> [--baseline <dir> | --below <version>]
 //
+// without a flag the baseline is local-only/release
 // code: old data survives the new code, old gate works with new agent
 // manifest: the old release accepts the new signed_updates.json
 
@@ -13,6 +14,7 @@ const net = require("node:net");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const { spawn, spawnSync, execFileSync } = require("node:child_process");
+const { isVersionGreater } = require("../../src/versionCompare");
 
 const ROOT_DIR = path.join(__dirname, "..", "..");
 const PASSWORD = "upgrade-test-password";
@@ -21,6 +23,24 @@ const AGENT_TOKEN = "upgrade-test-token";
 const NO_GITHUB = "http://127.0.0.1:1";
 
 // section: baseline
+
+// the newest build older than a version, in the release folder or its archive
+// see docs/Why.md#why-does-the-upgrade-test-also-search-the-release-archive
+function findBaseline(rootDir, below) {
+  const releaseDir = path.join(rootDir, "local-only", "release");
+  const archiveDir = path.join(rootDir, "local-only", "release-archive");
+  const archived = fs.existsSync(archiveDir) ? fs.readdirSync(archiveDir).map((name) => path.join(archiveDir, name)) : [];
+  let best = { dir: releaseDir, version: null };
+  for (const dir of [releaseDir, ...archived]) {
+    const manifestPath = path.join(dir, "signed_updates.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    const { version } = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    // early releases were numbered X.Y, too old to be a baseline
+    if (!/^\d+\.\d+\.\d+/.test(version)) continue;
+    if (isVersionGreater(below, version) && (!best.version || isVersionGreater(version, best.version))) best = { dir, version };
+  }
+  return best.dir;
+}
 
 // unpack the previous release's auth-gate archive into a fresh folder
 function unpackBaseline(baselineDir, workDir) {
@@ -212,7 +232,8 @@ function checkManifest(baselineDir, manifestPath, workDir) {
 async function main([mode, ...rest]) {
   const flags = {};
   for (let i = 0; i < rest.length; i += 2) flags[rest[i]] = rest[i + 1];
-  const baselineDir = flags["--baseline"] || path.join(ROOT_DIR, "local-only", "release");
+  const releaseDir = path.join(ROOT_DIR, "local-only", "release");
+  const baselineDir = flags["--baseline"] || (flags["--below"] ? findBaseline(ROOT_DIR, flags["--below"]) : releaseDir);
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "upgrade-test-"));
   try {
     if (mode === "code") await checkCode(baselineDir, workDir);
@@ -223,7 +244,12 @@ async function main([mode, ...rest]) {
   }
 }
 
-main(process.argv.slice(2)).catch((err) => {
-  console.error(`==> Upgrade test failed: ${err.message}`);
-  process.exit(1);
-});
+// run from the command line, skipped when required by a test
+if (require.main === module) {
+  main(process.argv.slice(2)).catch((err) => {
+    console.error(`==> Upgrade test failed: ${err.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = { findBaseline };

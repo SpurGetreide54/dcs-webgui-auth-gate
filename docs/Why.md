@@ -1847,3 +1847,14 @@ untouched and only intercepts the one call that does go through it:
 `loadMissionAccess`'s, deep inside the unawaited render. Throwing
 there on the mock's first call reaches exactly the line this fix
 changed.
+
+## Why does the upgrade test also search the release archive?
+
+The release build moves the previous release into
+`local-only/release-archive/` before it builds anything.<br>A build
+that fails after that step leaves `local-only/release/` without a
+previous release, and a plain rerun would find nothing to compare
+against.<br>With `--below <version>` the test takes the newest built
+release older than the one being built, from either place.<br>Without
+the flag it uses `local-only/release/`, which is what development work
+wants: there `package.json` still holds the last released version.

@@ -81,9 +81,8 @@ fi
 # nothing is moved or built until the branch, tree and todos are in order
 sh "$ROOT_DIR/scripts/release/check-release-ready.sh" "$PKG_VERSION"
 
-# the previous release is the baseline, read before step 1 archives it
-node "$ROOT_DIR/scripts/release/check-upgrade.js" code
-PREVIOUS_VERSION=$(node -e "console.log(require('$ROOT_DIR/local-only/release/signed_updates.json').version)")
+# the new code must take over from the newest older release
+node "$ROOT_DIR/scripts/release/check-upgrade.js" code --below "$PKG_VERSION"
 
 echo "###### Step 1/5: archive the previous release ######"
 sh "$ROOT_DIR/scripts/release/archive-old-release.sh"
@@ -119,7 +118,7 @@ node "$ROOT_DIR/scripts/release/sign-updates.js" "$@"
 # installs on the previous release must accept what was just signed
 node "$ROOT_DIR/scripts/release/check-upgrade.js" manifest \
   --manifest "$ROOT_DIR/local-only/release/signed_updates.json" \
-  --baseline "$ROOT_DIR/local-only/release-archive/$PREVIOUS_VERSION"
+  --below "$PKG_VERSION"
 
 RELEASE_TAG="${TAG:-$PKG_VERSION}"
 cat <<EOF

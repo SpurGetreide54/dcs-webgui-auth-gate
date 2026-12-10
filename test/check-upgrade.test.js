@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const { execFileSync, spawnSync } = require("node:child_process");
 
 const SCRIPT_PATH = path.join(__dirname, "..", "scripts", "release", "check-upgrade.js");
+const { findBaseline } = require(SCRIPT_PATH);
 
 // a stand-in previous release whose verifyManifest trusts one throwaway key
 function makeBaseline(t) {
@@ -68,4 +69,16 @@ test("a missing baseline fails instead of passing by comparing nothing", (t) => 
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /No baseline release/);
+});
+
+test("a rerun after a failed build finds the previous release in the archive", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "upgrade-baseline-test-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // one folder per built release, the release folder itself left empty
+  for (const [folder, version] of [["release-archive/1.2-alpha", "1.2-alpha"], ["release-archive/1.4.3-alpha", "1.4.3-alpha"], ["release-archive/1.5.0-alpha", "1.5.0-alpha"], ["release-archive/1.6.0-alpha", "1.6.0-alpha"]]) {
+    fs.mkdirSync(path.join(root, "local-only", folder), { recursive: true });
+    fs.writeFileSync(path.join(root, "local-only", folder, "signed_updates.json"), JSON.stringify({ version }));
+  }
+
+  assert.equal(findBaseline(root, "1.6.0-alpha"), path.join(root, "local-only", "release-archive", "1.5.0-alpha"));
 });
