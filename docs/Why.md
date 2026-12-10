@@ -632,13 +632,12 @@ even over decades of rotations, so there's no real cost to trim.
 Confirmed the hard way in production: `exit(1)` made this deliberate,
 successful handoff look like a failure to systemd, which fired
 `OnFailure=` (the rollback unit) on literally every successful update,
-undoing it before the new slot ever got a real chance.<br>`OnFailure=`
-fires on *every* failed exit, not only once `Restart=` has exhausted
-`StartLimitBurst` and given up, so the unit's own `Restart=always`
-(not `on-failure`, which only restarts on a failing exit) is what
-still brings the new slot up after a clean `exit(0)`.<br>A genuine
-crash is still a non-zero/signal exit, so real bad-update detection
-via `OnFailure=` is unaffected.
+undoing it before the new slot ever got a real chance.<br>The unit's
+`Restart=always` (not `on-failure`, which only restarts on a failing
+exit) is what brings the new slot up after a clean `exit(0)`.<br>A
+genuine crash is still a non-zero or signal exit, and repeated ones
+still reach `OnFailure=`, see "Why does the rollback wait for the start
+limit?".
 
 ## Why does the mission agent have no accounts, just a shared bearer token?
 
@@ -1272,17 +1271,31 @@ visible, by-name file that only ever grows on a rare real crash.
 
 ## Why is the rollback a separate systemd unit?
 
-It runs whenever `dcs-webgui-auth-gate.service`'s `OnFailure=` fires,
-which (after the exit(0)/`Restart=always` fix, see "Why does
-applyUpdate() exit(0) instead of exit(1)?") now only happens for a
-genuine failed exit, not a successful update's deliberate
-handoff.<br>This is deliberately a *separate* unit, not logic inside
-the app, because the `dcs-webgui-auth-gate` service account has no
-sudo (confirmed during the A/B design's own live-infra audit), so it
-cannot call `systemctl` itself.<br>Flipping `active-slot` back and
-restarting is correct precisely because a failed start always just
-happened in whichever slot an update flipped *to*, so "the other
-slot" is always the last one that was actually working.
+It runs when `dcs-webgui-auth-gate.service`'s `OnFailure=` fires,
+which is once the start limit is used up (see "Why does the rollback
+wait for the start limit?").<br>This is deliberately a *separate* unit,
+not logic inside the app, because the `dcs-webgui-auth-gate` service
+account has no sudo (confirmed during the A/B design's own live-infra
+audit), so it cannot call `systemctl` itself.<br>It flips
+`active-slot` to the other slot. After a failed update, that is the
+last version that worked.
+
+## Why does the rollback wait for the start limit?
+
+A rollback is meant for a version that cannot run, not for one crash.
+From systemd 254 on, a unit with `Restart=` passes through the failed
+state before every restart, and that fires `OnFailure=` each time. One
+`kill -9` of a healthy gate switched it to the previous release.<br>
+`RestartMode=direct` restarts without the failed state, so
+`OnFailure=` fires only when `StartLimitBurst` is used up. Older
+systemd does not know the key, logs that, and already behaves this way
+(checked on 249 and 252).
+
+The window is `StartLimitIntervalSec=120`. Three starts and their 5 s
+pauses must fit inside it, so a broken version has up to 35 s to crash
+each time. A version that hangs without exiting is not caught.<br>
+Manual restarts count too: a fourth within the window rolls back a
+healthy gate, unless `systemctl reset-failed` ran first.
 
 ## Why does the rollback unit hardcode its own paths?
 
@@ -1773,8 +1786,8 @@ concurrent call on the same `targetDir`.
 `$INSTALL_DIR/scripts/systemd/...sh`, inside the same tree it chowns
 to the service account right afterward for `$AUTH_GATE_STATE_DIR`.<br>
 The service account could rename that `scripts/` directory aside and
-substitute its own script, then crash the unit three times in 60
-seconds so root's `OnFailure=` runs it — turning a compromised
+substitute its own script, then crash the unit until its start limit
+is used up so root's `OnFailure=` runs it — turning a compromised
 service account into root. The fix installs the rendered copy at
 `/usr/local/lib/dcs-webgui-auth-gate/`, a root-owned, FHS-appropriate
 path for a locally-installed package's own internal executable,

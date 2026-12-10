@@ -5,7 +5,9 @@
 [Unit]
 Description=dcs-webgui-auth-gate
 After=network.target
-StartLimitIntervalSec=60
+# three starts inside this window mean the version cannot run
+# see docs/Why.md#why-does-the-rollback-wait-for-the-start-limit
+StartLimitIntervalSec=120
 StartLimitBurst=3
 OnFailure=dcs-webgui-auth-gate-rollback.service
 
@@ -21,6 +23,9 @@ EnvironmentFile=/var/www/dcs-webgui-auth-gate/.env
 UMask=0077
 ExecStart=/usr/bin/node launcher.js
 Restart=always
+# a restart skips the failed state, so one crash triggers no rollback
+# see docs/Why.md#why-does-the-rollback-wait-for-the-start-limit
+RestartMode=direct
 RestartSec=5
 # catches a native crash (segfault, V8 fatal error) that never reaches
 # uncaughtException, no JS runs to log it, written to its own file so
