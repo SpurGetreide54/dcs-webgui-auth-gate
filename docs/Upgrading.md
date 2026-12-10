@@ -108,7 +108,8 @@ folder, with the path that `DCS_SAVED_GAMES_ROOT` showed:
 `dcsservice` is only an example. Use the `Saved Games` folder of the
 Windows account that DCS runs under. Nothing is installed there.<br>
 Without this flag, the installer takes the folder of the account that
-you run it as.
+the elevated PowerShell runs as. That is usually your administrator
+account, not the DCS account.
 
 Add these flags if the first command showed them:
 
