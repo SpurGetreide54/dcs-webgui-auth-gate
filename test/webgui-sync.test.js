@@ -386,6 +386,54 @@ test("webgui-sync: a second confirm while one is still running gets refused, wit
   }
 });
 
+// one case per kind of link a bundle could carry
+for (const [kind, makeLink] of [
+  ["symbolic", (dir) => fs.symlinkSync("index.html", path.join(dir, "linked.html"))],
+  ["hard", (dir) => fs.linkSync(path.join(dir, "index.html"), path.join(dir, "linked.html"))],
+]) {
+  test(`webgui-sync: a bundle holding a ${kind} link fails and leaves webgui-static/ as it was`, async () => {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.on("listening", resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    bundleRequests = [];
+
+    // a bundle that would replace index.html if it were accepted
+    const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "webgui-sync-link-"));
+    fs.writeFileSync(path.join(fixtureDir, "index.html"), "<html>bundle with a link</html>");
+    makeLink(fixtureDir);
+    const cleanBundle = bundleTar;
+    bundleTar = await packDirToBuffer(fixtureDir);
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+    fs.writeFileSync(path.join(webguiStaticPath, "index.html"), "<html>already live</html>");
+
+    try {
+      const loginRes = await fetch(`${base}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "username=siteadmin&password=correct-horse-battery-staple",
+        redirect: "manual",
+      });
+      const siteAdminCookie = extractCookie(loginRes);
+      const insert = db
+        .prepare("INSERT INTO servers (slug, name, instance_name, dcs_install_path) VALUES (?, ?, ?, ?)")
+        .run(`${kind}-link`, `${kind} link server`, `Example_${kind}_link`, GOOD_INSTALL_PATH);
+
+      const syncRes = await postAndFollowFlash(`${base}/admin/servers/webgui-sync/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: siteAdminCookie },
+        body: `server_id=${insert.lastInsertRowid}`,
+      });
+
+      assert.match(await syncRes.text(), /Sync failed: the bundle holds a link/);
+      assert.equal(fs.readFileSync(path.join(webguiStaticPath, "index.html"), "utf8"), "<html>already live</html>");
+      assert.ok(!fs.existsSync(path.join(webguiStaticPath, "linked.html")), "no part of the refused bundle may arrive");
+    } finally {
+      bundleTar = cleanBundle;
+      server.close();
+    }
+  });
+}
+
 test("webgui-sync: a restricted (non-account-manager) admin can't reach the review page or trigger a sync", async () => {
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.on("listening", resolve));

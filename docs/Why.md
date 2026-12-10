@@ -1858,3 +1858,16 @@ against.<br>With `--below <version>` the test takes the newest built
 release older than the one being built, from either place.<br>Without
 the flag it uses `local-only/release/`, which is what development work
 wants: there `package.json` still holds the last released version.
+
+## Why does webgui-sync refuse a bundle that holds links?
+
+The bundle is an archive built on the DCS host and unpacked on the
+gate's own machine. A link inside an archive is the usual way to make
+an unpacker write outside its target folder, and the `tar` library has
+had several such flaws.<br>A DCS `WebGUI` folder holds plain files and
+folders only, so the gate refuses symbolic and hard links outright.
+The sync fails as a whole, so a partial copy never replaces the live
+one.<br>The self-update archive is unpacked without this filter: its
+hash is covered by the release signature, and `node_modules/.bin`
+holds links.
+

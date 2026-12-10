@@ -645,7 +645,19 @@ serversRouter.post("/webgui-sync/confirm", express.urlencoded({ extended: false 
     try {
       const bundleRes = await fetchWebguiBundle(server.dcs_install_path);
       await fs.mkdir(tmpDir, { recursive: true });
-      await pipeline(Readable.fromWeb(bundleRes.body), tar.x({ cwd: tmpDir }));
+      // the bundle comes from another machine, so links are refused
+      // see docs/Why.md#why-does-webgui-sync-refuse-a-bundle-that-holds-links
+      let firstLink = null;
+      // keep files and folders, remember the first link seen
+      const refuseLinks = (entryPath, entry) => {
+        // plain entry case: extract it
+        if (entry.type !== "SymbolicLink" && entry.type !== "Link") return true;
+        firstLink = firstLink || entryPath;
+        return false;
+      };
+      await pipeline(Readable.fromWeb(bundleRes.body), tar.x({ cwd: tmpDir, filter: refuseLinks }));
+      // link case: fail the whole sync rather than swap in a partial copy
+      if (firstLink) throw new Error(`the bundle holds a link, which is not allowed: ${firstLink}`);
       await fs.access(path.join(tmpDir, "index.html"));
       await updateCheck.swapDirectoryInto(webguiRoot, tmpDir);
     } catch (err) {
