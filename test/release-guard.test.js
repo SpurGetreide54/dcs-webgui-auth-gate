@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const { execFileSync, spawnSync } = require("node:child_process");
 
 const CHECK_PATH = path.join(__dirname, "..", "scripts", "release", "check-release-ready.sh");
+const TARGET_PATH = path.join(__dirname, "..", "scripts", "release", "build-target.sh");
 
 // git's own variables are dropped, so a run from inside a commit hook
 // can never reach the real repository
@@ -79,4 +80,16 @@ test("another branch, a dirty tree and an unsynced commit are each reported", (t
   assert.match(result.stderr, /releases are built on master/);
   assert.match(result.stderr, /uncommitted or untracked/);
   assert.match(result.stderr, /differs from origin\/master/);
+});
+
+// source the helper and read back the three values it sets
+function resolveTarget(branch, version) {
+  const script = `. "$1"; resolve_build_target /repo "$2" agent; printf '%s|%s|%s' "$BUILD_VERSION" "$NAME_SUFFIX" "$OUT_DIR"`;
+  return execFileSync("sh", ["-c", script, "sh", TARGET_PATH, version], { env: { ...GIT_ENV, BUILD_BRANCH_OVERRIDE: branch }, encoding: "utf8" }).split("|");
+}
+
+test("master builds a release, any other branch a labelled and parseable test build", () => {
+  assert.deepEqual(resolveTarget("master", "1.6.0-alpha"), ["1.6.0-alpha", "", "/repo/local-only/release/agent"]);
+  assert.deepEqual(resolveTarget("feature/x", "1.6.0-alpha"), ["1.6.0-alpha.dev", "-feature-x-dev", "/repo/local-only/release-archive/dev/1.6.0-alpha"]);
+  assert.deepEqual(resolveTarget("", "1.7.0").slice(0, 2), ["1.7.0-dev", "-detached-dev"]);
 });

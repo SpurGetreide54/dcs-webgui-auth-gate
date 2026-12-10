@@ -18,6 +18,14 @@ BUILD_DIR="$ROOT_DIR/local-only/build/agent-manual-zip"
 VERSION=$(node -e "console.log(require('$ROOT_DIR/package.json').version)")
 AGENT_EXE="$RELEASE_DIR/agent-$VERSION.exe"
 
+# release only: elsewhere this would zip the last release's exe again
+. "$SCRIPT_DIR/release/build-target.sh"
+resolve_build_target "$ROOT_DIR" "$VERSION" agent
+if [ -n "$NAME_SUFFIX" ]; then
+  echo "==> The manual-deployment zip is built on master only." >&2
+  exit 1
+fi
+
 if [ ! -f "$AGENT_EXE" ]; then
   echo "==> $AGENT_EXE not found. Run scripts/build-agent-exe.sh first." >&2
   exit 1

@@ -29,7 +29,6 @@ done
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 BUILD_DIR="$ROOT_DIR/local-only/build/auth-gate-archive"
-RELEASE_DIR="$ROOT_DIR/local-only/release/auth-gate"
 
 VERSION=$(node -e "console.log(require('$ROOT_DIR/package.json').version)")
 VERSION_FILE=$(cat "$ROOT_DIR/VERSION")
@@ -38,14 +37,18 @@ if [ "$VERSION" != "$VERSION_FILE" ]; then
   exit 1
 fi
 
+# master writes a release, any other branch a labelled test build
+. "$SCRIPT_DIR/release/build-target.sh"
+resolve_build_target "$ROOT_DIR" "$VERSION" auth-gate
+
 # the archive's contents, named explicitly, an include list not a
 # glob with excludes, so anything not named here never ships;
 # scripts/release and scripts/windows are maintainer/other-os only
 INCLUDE_LIST="src public launcher.js package.json package-lock.json LICENSE DISCLAIMER README.md .env.example docs scripts/linux scripts/systemd"
 
-echo "==> Building auth-gate archive for $VERSION"
+echo "==> Building auth-gate archive for $BUILD_VERSION"
 rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR" "$RELEASE_DIR"
+mkdir -p "$BUILD_DIR" "$OUT_DIR"
 
 for entry in $INCLUDE_LIST; do
   mkdir -p "$(dirname "$BUILD_DIR/$entry")"
@@ -59,8 +62,14 @@ cp "$ROOT_DIR/package.json" "$ROOT_DIR/package-lock.json" "$BUILD_DIR/"
 echo "==> npm audit --omit=dev --audit-level=$AUDIT_LEVEL"
 ( cd "$BUILD_DIR" && npm audit --omit=dev --audit-level="$AUDIT_LEVEL" )
 
-TAR_PATH="$RELEASE_DIR/auth-gate-$VERSION.tar.gz"
-ZIP_PATH="$RELEASE_DIR/auth-gate-$VERSION.zip"
+# test build case: stamp the staged copy so an install shows what it runs
+if [ "$BUILD_VERSION" != "$VERSION" ]; then
+  printf '%s\n' "$BUILD_VERSION" > "$BUILD_DIR/VERSION"
+  ( cd "$BUILD_DIR" && node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version='$BUILD_VERSION';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')" )
+fi
+
+TAR_PATH="$OUT_DIR/auth-gate-$VERSION$NAME_SUFFIX.tar.gz"
+ZIP_PATH="$OUT_DIR/auth-gate-$VERSION$NAME_SUFFIX.zip"
 
 echo "==> Writing $TAR_PATH"
 tar -czf "$TAR_PATH" -C "$BUILD_DIR" .
