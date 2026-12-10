@@ -13,7 +13,7 @@ const { pipeline } = require("node:stream/promises");
 const util = require("node:util");
 const { createProxyMiddleware } = require("http-proxy-middleware");
 const tar = require("tar");
-const archiver = require("archiver");
+const { ZipArchive } = require("archiver");
 const { isVersionGreater } = require("./versionCompare");
 const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { otherSlot } = require("./activeSlot");
@@ -330,7 +330,7 @@ app.post("/missions/:instanceName/download", checkToken, requireInstanceDir, exp
   res.set("Content-Disposition", contentDispositionValue("missions.zip"));
   res.set("Content-Type", "application/zip");
   // already-compressed .miz files, re-compressing just burns cpu
-  const archive = archiver("zip", { zlib: { level: 0 } });
+  const archive = new ZipArchive({ zlib: { level: 0 } });
   // starts before finalize(), since archiver buffers internally until
   // finalize() signals end; archiver reads each file lazily from
   // there, after headers are already streamed, so a failure can only reset

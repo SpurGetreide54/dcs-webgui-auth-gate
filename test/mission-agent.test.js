@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const os = require("node:os");
 const path = require("node:path");
 const fs = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
 const fsp = require("node:fs/promises");
 const crypto = require("node:crypto");
 
@@ -777,15 +778,22 @@ test("download: a file removed right as archiver opens it resets the connection 
   const vanishesPath = path.join(missionsDir, "bravo.miz");
   fs.writeFileSync(vanishesPath, "bravo bytes, about to vanish");
 
+  // set once the hook below ran, so a missed hook fails the test
+  let removed = false;
+
   // archiver's own lstat check only ever emits a 'warning' on a
   // missing file; deleting right as the real content read opens it
-  // is what surfaces as a genuine stream error, through graceful-fs
-  const gracefulFs = require("graceful-fs");
-  const originalCreateReadStream = gracefulFs.createReadStream;
-  gracefulFs.createReadStream = function (...args) {
-    if (args[0] === vanishesPath) fs.rmSync(vanishesPath, { force: true });
-    return originalCreateReadStream.apply(gracefulFs, args);
+  // is what surfaces as a genuine stream error
+  const originalCreateReadStream = fs.createReadStream;
+  fs.createReadStream = function (...args) {
+    if (args[0] === vanishesPath) {
+      removed = true;
+      fs.rmSync(vanishesPath, { force: true });
+    }
+    return originalCreateReadStream.apply(fs, args);
   };
+  // archiver is an es module, so its named fs import needs the refresh
+  syncBuiltinESMExports();
 
   try {
     await assert.rejects(
@@ -797,8 +805,10 @@ test("download: a file removed right as archiver opens it resets the connection 
         }).then((res) => res.arrayBuffer()),
       "the client must see the connection reset, not a 200 with a silently truncated body"
     );
+    assert.ok(removed, "the file was never removed, the hook did not reach archiver");
   } finally {
-    gracefulFs.createReadStream = originalCreateReadStream;
+    fs.createReadStream = originalCreateReadStream;
+    syncBuiltinESMExports();
   }
 });
 
