@@ -100,6 +100,13 @@ sh "$ROOT_DIR/scripts/build-agent-exe.sh"
 echo "###### Step 4/5: build the agent manual-deployment zip ######"
 sh "$ROOT_DIR/scripts/build-agent-manual-zip.sh"
 
+# a release that changes service files also ships them on their own
+UPGRADE_ASSET=""
+if [ -n "$NEEDS_SERVICE_UPDATE" ]; then
+  sh "$ROOT_DIR/scripts/build-upgrade-package.sh"
+  UPGRADE_ASSET="   - auth-gate/auth-gate-upgrade-$PKG_VERSION.tar.gz"
+fi
+
 echo "###### Step 5/5: sign the update manifest ######"
 AUTH_GATE_TARBALL="$ROOT_DIR/local-only/release/auth-gate/auth-gate-$PKG_VERSION.tar.gz"
 AGENT_EXE="$ROOT_DIR/local-only/release/agent/agent-$PKG_VERSION.exe"
@@ -132,4 +139,5 @@ cat <<EOF
    - agent/agent-$PKG_VERSION.zip
    - agent/install-$PKG_VERSION.ps1
    - signed_updates.json
+$UPGRADE_ASSET
 EOF

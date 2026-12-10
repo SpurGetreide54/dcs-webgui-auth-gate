@@ -1371,6 +1371,16 @@ staged-but-not-yet-active update in `releases\b\`: fine for a config
 change, but worth knowing before re-running this right after an
 update was staged.
 
+## Why is there a separate upgrade package?
+
+The auth-gate updates its own code from the web page, but not the
+service files. Only those need a manual step, so a release that changes
+them ships them on their own.<br>The web update also puts a copy into
+`releases/`, but that folder belongs to the service account. Running
+an installer from there with `sudo` would let a compromised gate
+become root.<br>The package cannot make a first install: it holds no
+application code.
+
 ## Why does install.ps1 not use Remove-Item on the current junction?
 
 Windows PowerShell 5.1 treats a junction like a folder with content.
