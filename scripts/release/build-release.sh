@@ -78,6 +78,9 @@ if [ "$VERSION_FLAG" != "$PKG_VERSION" ]; then
   exit 1
 fi
 
+# nothing is moved or built until the branch, tree and todos are in order
+sh "$ROOT_DIR/scripts/release/check-release-ready.sh" "$PKG_VERSION"
+
 echo "###### Step 1/5: archive the previous release ######"
 sh "$ROOT_DIR/scripts/release/archive-old-release.sh"
 
