@@ -1808,9 +1808,8 @@ kept out of this fix's scope.
 
 The tmp-file-plus-rename above still wrote the tmp file itself with a
 predictable `$STATE_FILE.$$.tmp` name through `>`, which follows a
-symlink. The service account can guess this script's own pid (it's
-the only thing running as it) and pre-create that exact path as a
-symlink to a root-owned file, so the next automatic rollback truncates
+symlink. The service account owns the state dir, so it can pre-create
+that path for a range of likely pids as symlinks to a root-owned file, so the next automatic rollback truncates
 and writes one byte to it as root.<br>`mktemp` creates its file with a
 random suffix and atomically (`O_CREAT|O_EXCL`, refusing to follow or
 overwrite anything already at that exact path, symlink or
