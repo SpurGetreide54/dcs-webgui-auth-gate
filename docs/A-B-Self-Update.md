@@ -13,7 +13,8 @@ Both the auth-gate and the mission-agent can update themselves.
 4. It relays and commits the mission-agent's own matching update.
 5. It flips the active-slot pointer and exits.
 6. The service supervisor restarts into the new slot.
-7. A version that fails to start rolls back automatically. The
+7. A version that fails to start rolls back automatically, after three
+   starts within 120 seconds. One crash only restarts it. The
    rollback unit clears the failed unit's start-limit hit
    (`systemctl reset-failed`) before restarting it, since a unit that
    just hit its `StartLimitBurst` refuses a plain `systemctl start`

@@ -81,6 +81,10 @@ leaves `releases/` and your database alone.
 It also sets `COOKIE_SECURE=true`, which needs HTTPS in front of the
 auth-gate.
 
+With systemd older than 254, the journal says "Unknown key" for
+`RestartMode`. Nothing to do: those versions already roll back only
+after repeated failures.
+
 `/admin/diag` then lists your four path variables as deprecated. They
 still work. Leave them in place: without `SQLITE_PATH` the gate looks
 for the database in another place and starts with an empty one.

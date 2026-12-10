@@ -92,6 +92,20 @@ cleanly.<br>If it does, the exit-on-success fix is not live yet.<br>See
 [FAQ](FAQ.md).<br>See [A/B Self-Update](A-B-Self-Update.md) if the
 rollback unit was never installed.
 
+## The gate went back to the previous version after several restarts
+
+A fourth start within 120 seconds counts as a failing version, also
+when you restart by hand.<br>To restart repeatedly, for example while
+you change `.env`, clear the count first:
+
+```
+sudo systemctl reset-failed dcs-webgui-auth-gate
+sudo systemctl restart dcs-webgui-auth-gate
+```
+
+If it already switched back, write the other letter into `active-slot`,
+see [If the new version does not start](Upgrading.md#if-the-new-version-does-not-start).
+
 ## Updates keep restarting into the same slot, or the agent and gate end up on different versions
 
 `AUTH_GATE_STATE_DIR` (or the older `ACTIVE_SLOT_PATH`) is not
