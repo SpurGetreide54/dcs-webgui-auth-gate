@@ -23,7 +23,7 @@ Do this first. On the auth-gate VM:
 
 ```
 cd /var/www/dcs-webgui-auth-gate
-grep -E '^(SQLITE|ACTIVE_SLOT|WEBGUI_STATIC|AUTH_GATE_LOG)_PATH=' .env
+sudo grep -E '^(SQLITE|ACTIVE_SLOT|WEBGUI_STATIC|AUTH_GATE_LOG)_PATH=' .env
 sudo find . -name auth-gate.sqlite -not -path '*/node_modules/*'
 ```
 
