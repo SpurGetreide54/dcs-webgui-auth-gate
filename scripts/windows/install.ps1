@@ -128,7 +128,9 @@ Copy-Item -Path $AgentExePath -Destination "$SlotADir\agent.exe" -Force
 
 Write-Host "==> Pointing current\ at releases\a"
 $CurrentLink = "$InstallDir\current"
-if (Test-Path $CurrentLink) { Remove-Item -Path $CurrentLink -Force }
+# removes the junction alone, without a delete prompt
+# see docs/Why.md#why-does-installps1-not-use-remove-item-on-the-current-junction
+if (Test-Path $CurrentLink) { [System.IO.Directory]::Delete($CurrentLink) }
 New-Item -ItemType Junction -Path $CurrentLink -Target $SlotADir | Out-Null
 
 # nssm pinned to the 2.24 stable release, both checksums verified once

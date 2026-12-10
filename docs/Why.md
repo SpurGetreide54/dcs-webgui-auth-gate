@@ -1371,6 +1371,15 @@ staged-but-not-yet-active update in `releases\b\`: fine for a config
 change, but worth knowing before re-running this right after an
 update was staged.
 
+## Why does install.ps1 not use Remove-Item on the current junction?
+
+Windows PowerShell 5.1 treats a junction like a folder with content.
+`Remove-Item` on it asks whether to remove all child items, so every
+re-run stopped at that prompt with the agent service already down.
+<br>`[System.IO.Directory]::Delete()` without the recursive flag removes
+the junction alone. On a real folder that holds files it fails
+instead of deleting them.
+
 ## Why does install.ps1 stop the service twice?
 
 On a host that's already installed and running, `releases\a` holds
