@@ -129,9 +129,8 @@ db.exec(`
     failed_checks TEXT NOT NULL DEFAULT ''
   );
 
-  -- single row, same id = 1 convention, the self-update signing-key
-  -- rotation trust root: two slots, checked hourly against a
-  -- dedicated github release tag, independent of signed_updates.json
+  -- single row (id = 1), the signing-key rotation trust root: two slots,
+  -- checked hourly against a dedicated github release tag
   -- see docs/Why.md#why-is-key-staterotation-a-separate-signed-record
   CREATE TABLE IF NOT EXISTS key_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
