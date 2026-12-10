@@ -91,16 +91,31 @@ for the database in another place and starts with an empty one.
 
 ### 4. Run the installer on the Windows host
 
-Unpack `agent-1.6.0-alpha.zip`. In an administrator PowerShell, in
-that folder:
+The installer does not remember your earlier values. Read them first,
+in an administrator PowerShell:
+
+```
+(Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\DcsWebguiAgent\Parameters").AppEnvironmentExtra
+```
+
+Then unpack `agent-1.6.0-alpha.zip` and run the installer in that
+folder, with the path that `DCS_SAVED_GAMES_ROOT` showed:
 
 ```
 .\install.ps1 -DcsSavedGamesRoot "C:\Users\dcsservice\Saved Games"
 ```
 
-Pass the same values as at your first install, including
-`-AgentPort` or `-MissionAgentToken` if you used them.<br>Two new
-optional parameters narrow who can reach the agent:
+`dcsservice` is only an example. Use the `Saved Games` folder of the
+Windows account that DCS runs under. Nothing is installed there.<br>
+Without this flag, the installer takes the folder of the account that
+you run it as.
+
+Add these flags if the first command showed them:
+
+- an `AGENT_PORT` other than 4000: `-AgentPort`
+- a `MISSION_AGENT_TOKEN`: `-MissionAgentToken`
+
+Two new optional parameters narrow who can reach the agent:
 `-AgentBindAddress` and `-AuthGateAddress`. See
 [Installation](Installation.md).
 
