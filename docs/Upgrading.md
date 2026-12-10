@@ -106,6 +106,11 @@ optional parameters narrow who can reach the agent:
 - `/admin/diag` shows no mission-agent error.
 - One mission list and one server WebGUI open.
 
+`/admin/diag` also warns "The periodic update check keeps failing", and
+"Check now" reports a failed signature check. This is expected:
+1.6.0-alpha is signed with the old key, which it no longer trusts.<br>
+Both stop with the next release.
+
 If the log warns about duplicate instance names, rename the duplicates
 in `/admin/servers` and restart the service.
 
