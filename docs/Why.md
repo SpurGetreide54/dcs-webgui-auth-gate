@@ -741,7 +741,7 @@ The *read* side has no such side effect, so `readTailEntries` and
 required by both `appLog.js` and `agent.js`.<br>`GET /logs` reads only
 `AGENT_LOG_TAIL_BYTES` (512 KiB, comfortably above 1000 lines in this
 format) instead of the whole file, the same reasoning as
-`checkRollback` above, then re-renders each parsed entry back into an
+`checkRollback`'s own byte tail, then re-renders each parsed entry back into an
 ndjson (or raw, for an unparseable line) line for the response.
 
 ## Why does the agent persist its own generated token instead of requiring one upfront?
