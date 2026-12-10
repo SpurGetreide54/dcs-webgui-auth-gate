@@ -1,6 +1,6 @@
-// shared by appLog.js and agent.js (which builds standalone, see
-// docs/Why.md#why-does-agentjs-duplicate-applogjss-log-format-instead-of-importing-it)
-// no top-level side effects on purpose, so agent.js can require it safely
+// log reading shared by appLog.js and agent.js, with no top-level side
+// effects on purpose, so agent.js can require it safely
+// see docs/Why.md#why-does-agentjss-get-logs-use-logtailjs-instead-of-applogjs
 const fs = require("node:fs");
 
 // parse one ndjson log line: json with a t/msg pair, else a raw row
@@ -16,8 +16,8 @@ function parseLogLine(line) {
   return { t: null, level: "raw", msg: line };
 }
 
-// read back only the last maxBytes of filePath, parsed; used by a
-// poller that just needs to scan for a marker, not the whole file
+// read back only the last maxBytes of filePath, parsed, for callers
+// that don't need the whole file
 // see docs/Why.md#why-does-checkrollback-read-a-byte-tail-instead-of-readrecententries
 function readTailEntries(filePath, maxBytes) {
   let fd;
