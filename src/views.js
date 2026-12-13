@@ -175,6 +175,7 @@ function dashboardPage({ admin, servers }) {
             ? `— <a href="/s/${encodeURIComponent(s.slug)}/missions">Missions</a>`
             : ""
         }
+        ${s.can_restart ? `— <a href="/s/${encodeURIComponent(s.slug)}/restart">Restart</a>` : ""}
       </li>`
         )
         .join("")}</ul>`
@@ -756,6 +757,94 @@ function channelForm(channelState) {
 </form>`;
 }
 
+// section: restart page
+
+// the one line telling what a server's restart is doing right now
+function restartStatusSection(status) {
+  // case: the agent could not be asked, or is too old to know restarts
+  if (status.unsupported) return `<p class="error">The mission agent on the DCS host is too old for restarts. Update it first.</p>`;
+  if (status.unreachable) return `<p class="error">Could not reach the mission agent: ${escapeHtml(status.unreachable)}</p>`;
+  // case: a countdown is running
+  if (status.state === "counting") {
+    const minutes = Math.floor(status.secondsLeft / 60);
+    const seconds = status.secondsLeft % 60;
+    return `<p><strong>Restart in progress:</strong> <span id="restart-left">${minutes}m ${String(seconds).padStart(2, "0")}s</span> left, asked by ${escapeHtml(status.requestedBy)}.</p>`;
+  }
+  // case: the last line went out, the server is being stopped
+  if (status.state === "restarting") return `<p><strong>Stopping the server now.</strong></p>`;
+  // case: the last countdown ended, show how
+  if (status.state === "restarted") return `<p>Last restart: ${escapeHtml(status.result)}</p>`;
+  if (status.state === "cancelled") return `<p>Last restart: ${escapeHtml(status.result)}</p>`;
+  if (status.state === "failed") return `<p class="error">Last restart failed: ${escapeHtml(status.result)}</p>`;
+  return "";
+}
+
+// a server's restart page: status, the red button with its confirm dialog, cancel
+function restartPage({ admin, server, status = { state: "idle" }, others = [], texts, error, notice }) {
+  const slug = encodeURIComponent(server.slug);
+  const busy = status.state === "counting" || status.state === "restarting";
+  const canStart = !status.unsupported && !status.unreachable && !busy;
+
+  const otherBoxes = others.length
+    ? `<fieldset class="restart-others"><legend>Restart these servers too</legend>${others
+        .map((o) => `<label><input type="checkbox" name="also" value="${escapeHtml(o.slug)}"> ${escapeHtml(o.name)}</label>`)
+        .join("")}</fieldset>`
+    : "";
+
+  const dialog = canStart
+    ? `<button type="button" class="destructive" id="restart-open">Restart server…</button>
+<dialog id="restart-dialog">
+  <form method="post" action="/s/${slug}/restart">
+    <h2>Restart ${escapeHtml(server.name)}?</h2>
+    <p>This stops the server for everyone on it. The scheduled task starts it again.</p>
+    <label>Minutes until the restart (0 to 240)
+      <input type="number" name="delay" min="0" max="240" step="1" value="10" required>
+    </label>
+    <label>Warning, {time} becomes the time left
+      <input type="text" name="warn" maxlength="200" required value="${escapeHtml(texts.warn)}">
+    </label>
+    <label>Last line before the stop
+      <input type="text" name="now" maxlength="200" required value="${escapeHtml(texts.now)}">
+    </label>
+    <label>Line when the restart is cancelled
+      <input type="text" name="cancelled" maxlength="200" required value="${escapeHtml(texts.cancelled)}">
+    </label>
+    <p class="hint">Edited lines become the new defaults.</p>
+    ${otherBoxes}
+    <div class="dialog-actions">
+      <button type="submit" class="destructive">Restart</button>
+      <button type="button" id="restart-close">Back</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function () {
+  var dialog = document.getElementById("restart-dialog");
+  document.getElementById("restart-open").addEventListener("click", function () { dialog.showModal(); });
+  document.getElementById("restart-close").addEventListener("click", function () { dialog.close(); });
+})();
+</script>`
+    : "";
+
+  const cancel =
+    status.state === "counting"
+      ? `<form method="post" action="/s/${slug}/restart/cancel"><button type="submit">Cancel the restart</button></form>
+<script>setTimeout(function () { location.reload(); }, 5000);</script>`
+      : status.state === "restarting"
+        ? `<script>setTimeout(function () { location.reload(); }, 3000);</script>`
+        : "";
+
+  return layout(
+    `Restart — ${server.name}`,
+    `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${notice ? `<p>${escapeHtml(notice)}</p>` : ""}
+${restartStatusSection(status)}
+${cancel}
+${dialog}`,
+    { admin, active: "dashboard", pageTitle: `Restart — ${server.name}` }
+  );
+}
+
 // the software-update tab: current version, last check, update button
 function updatePage({ admin, currentVersion, updateState, channelState, error, notice }) {
   const hasUpdate = Boolean(updateState.available_version);
@@ -900,6 +989,7 @@ module.exports = {
   webguiPortsPage,
   webguiSyncPage,
   missionsPage,
+  restartPage,
   updatePage,
   diagPage,
   settingsPage,

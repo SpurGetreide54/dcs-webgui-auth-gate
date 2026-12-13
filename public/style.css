@@ -175,7 +175,7 @@ label { font-size: 0.9rem; color: var(--text-muted); }
    see docs/Why.md#why-does-each-table-row-get-its-own-out-of-band-form */
 .row-form { display: none; }
 
-input[type=text], input[type=password], input[type=file] {
+input[type=text], input[type=password], input[type=file], input[type=number] {
   padding: 0.5rem;
   font-size: 1rem;
   font-family: inherit;
@@ -355,3 +355,10 @@ tr.pending-invite td { color: var(--text-muted); }
 .log-row.level-error .log-msg { color: var(--accent-red); }
 .log-row.level-raw .log-msg { color: var(--text-muted); font-style: italic; }
 .log-row.level-debug .log-msg { color: var(--text-muted); }
+
+/* section: restart dialog */
+dialog { background: var(--bg-panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; max-width: 26rem; }
+dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog form { border: none; padding: 0; max-width: none; }
+.restart-others { border: 1px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; gap: 0.3rem; }
+.dialog-actions { display: flex; gap: 0.5rem; }

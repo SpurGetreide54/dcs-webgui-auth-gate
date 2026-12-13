@@ -23,6 +23,7 @@ const keyRotation = require("./keyRotation");
 const settings = require("./settings");
 const appLog = require("./appLog");
 const flash = require("./flash");
+const restart = require("./restart");
 const stateDir = require("./stateDir");
 const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { COOKIE_SECURE } = flash;
@@ -1120,6 +1121,147 @@ app.post(
     });
   })
 );
+
+// section: restart one server after a countdown
+// the agent runs the countdown and the chat warnings, see
+// docs/Why.md#why-does-the-agent-run-the-restart-countdown-itself
+
+// the chat lines to offer: the last ones an admin saved, else the defaults
+function savedRestartTexts() {
+  const texts = { ...restart.DEFAULT_TEXTS };
+  for (const name of Object.keys(texts)) {
+    const saved = settings.getSetting(`restart_text_${name}`);
+    if (saved) texts[name] = saved;
+  }
+  return texts;
+}
+
+// asks the agent what this server's restart is doing, or why it cannot
+async function fetchRestartStatus(instanceName) {
+  if (!agentClient.isConfigured()) return { unreachable: "Mission agent is not configured." };
+  try {
+    const res = await agentClient.agentFetch(`/admin/restart/${encodeURIComponent(instanceName)}`, { timeoutMs: 15000 });
+    // case: an agent from before restarts answers 404 for the route
+    if (res.status === 404) return { unsupported: true };
+    if (!res.ok) return { unreachable: `agent returned ${res.status}` };
+    return await res.json();
+  } catch (err) {
+    return { unreachable: err.message };
+  }
+}
+
+// the servers this admin may restart besides the one on the page
+function otherRestartableServers(req) {
+  return serversDb.getAccessibleServers(req.admin.id).filter((s) => s.can_restart && s.server_id !== req.dcsServer.id);
+}
+
+app.get("/s/:slug/restart", requireServerAccess({ permission: "restart" }), asyncHandler(async (req, res) => {
+  const status = await fetchRestartStatus(req.dcsServer.instance_name);
+  res.send(
+    views.restartPage({
+      admin: req.admin,
+      server: req.dcsServer,
+      status,
+      others: otherRestartableServers(req),
+      texts: savedRestartTexts(),
+      ...flash.readFlash(req, res),
+    })
+  );
+}));
+
+app.post(
+  "/s/:slug/restart",
+  requireServerAccess({ permission: "restart" }),
+  express.urlencoded({ extended: false }),
+  asyncHandler(async (req, res) => {
+    const restartUrl = `/s/${encodeURIComponent(req.params.slug)}/restart`;
+    const body = req.body || {};
+
+    // case: the delay is a whole number of minutes in range
+    if (typeof body.delay !== "string" || !/^\d{1,3}$/.test(body.delay) || Number(body.delay) > restart.MAX_DELAY_MINUTES) {
+      flash.setFlash(res, { error: `The delay must be a whole number from 0 to ${restart.MAX_DELAY_MINUTES} minutes.` });
+      return res.redirect(restartUrl);
+    }
+    const delayMinutes = Number(body.delay);
+
+    // case: a chat line that is empty, too long or holds control characters
+    const cleaned = restart.cleanTexts({ warn: body.warn, now: body.now, cancelled: body.cancelled });
+    if (cleaned.error) {
+      flash.setFlash(res, { error: cleaned.error });
+      return res.redirect(restartUrl);
+    }
+
+    // the page's own server plus every extra one, each checked on its own
+    const wantedSlugs = [req.params.slug, ...[].concat(body.also || [])];
+    const targets = [];
+    for (const wanted of new Set(wantedSlugs)) {
+      const target = typeof wanted === "string" ? serversDb.getServerBySlug(wanted) : null;
+      // case: a server the admin may not restart refuses the whole request
+      if (!target || !serversDb.hasPermission(req.admin.id, target.id, "restart")) {
+        flash.setFlash(res, { error: "You may not restart one of the chosen servers. Nothing was restarted." });
+        return res.redirect(restartUrl);
+      }
+      targets.push(target);
+    }
+
+    // the edited lines become the defaults for the next restart
+    for (const [name, value] of Object.entries(cleaned.texts)) settings.setSetting(`restart_text_${name}`, value);
+    console.log(
+      `restart: ${req.admin.username} asked for ${targets.map((t) => t.slug).join(", ")} in ${delayMinutes} minute(s)`
+    );
+
+    const started = [];
+    const failed = [];
+    for (const target of targets) {
+      try {
+        const agentRes = await agentClient.agentFetch(`/admin/restart/${encodeURIComponent(target.instance_name)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ delayMinutes, texts: cleaned.texts, requestedBy: req.admin.username }),
+          timeoutMs: 20000,
+        });
+        if (agentRes.ok) {
+          started.push(target.name);
+        } else {
+          const detail = await agentRes.json().then((j) => j.error).catch(() => "");
+          failed.push(`${target.name}: ${detail || (agentRes.status === 404 ? "the agent is too old for restarts" : `agent returned ${agentRes.status}`)}`);
+        }
+      } catch (err) {
+        failed.push(`${target.name}: could not reach the mission agent (${err.message})`);
+      }
+    }
+
+    // one outcome line each way, so a partly failed batch says what did start
+    const startedText = started.length
+      ? `Restart ${delayMinutes === 0 ? "started" : `scheduled in ${delayMinutes} minute(s)`} for ${started.join(", ")}.`
+      : "";
+    if (failed.length) flash.setFlash(res, { error: `${startedText} Not started: ${failed.join("; ")}`.trim() });
+    else flash.setFlash(res, { notice: startedText });
+    res.redirect(restartUrl);
+  })
+);
+
+app.post("/s/:slug/restart/cancel", requireServerAccess({ permission: "restart" }), asyncHandler(async (req, res) => {
+  const restartUrl = `/s/${encodeURIComponent(req.params.slug)}/restart`;
+  try {
+    const agentRes = await agentClient.agentFetch(`/admin/restart/${encodeURIComponent(req.dcsServer.instance_name)}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestedBy: req.admin.username }),
+      timeoutMs: 20000,
+    });
+    if (agentRes.ok) {
+      console.log(`restart: ${req.admin.username} cancelled ${req.dcsServer.slug}`);
+      flash.setFlash(res, { notice: "The restart was cancelled." });
+    } else {
+      const detail = await agentRes.json().then((j) => j.error).catch(() => "");
+      flash.setFlash(res, { error: detail || `The agent returned ${agentRes.status}.` });
+    }
+  } catch (err) {
+    flash.setFlash(res, { error: `Could not reach the mission agent: ${err.message}` });
+  }
+  res.redirect(restartUrl);
+}));
 
 // section: the real dcs webgui itself, reverse-proxied and rewritten
 // see docs/Why.md#why-does-the-auth-gate-rewrite-fetch-instead-of-a-plain-reverse-proxy
