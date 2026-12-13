@@ -9,6 +9,7 @@ const serversDb = require("./servers");
 const modsDb = require("./modsDb");
 const modsClient = require("./modsClient");
 const modViews = require("./modViews");
+const serverStatus = require("./serverStatus");
 const { ID_RE, idFromFolderName } = require("./modEngine");
 const { asyncHandler } = require("./common");
 
@@ -136,8 +137,21 @@ function register(app, { requireServerAccess }) {
       }
       handInstalled = state.data.handInstalled.map((h) => ({ ...h, suggestedId: idFromFolderName(h.name) }));
     }
+    const canRestart = serversDb.hasPermission(req.admin.id, req.dcsServer.id, "restart");
+    // the state line is only worth an agent call for someone who may restart
+    const serverState = canRestart ? (await serverStatus.fetchServerStatuses([req.dcsServer]))[req.dcsServer.slug] : null;
     res.send(
-      modViews.serverModsPage({ admin: req.admin, server: req.dcsServer, mods, missing, handInstalled, problem, ...flash.readFlash(req, res) })
+      modViews.serverModsPage({
+        admin: req.admin,
+        server: req.dcsServer,
+        mods,
+        missing,
+        handInstalled,
+        canRestart,
+        serverState,
+        problem,
+        ...flash.readFlash(req, res),
+      })
     );
   }));
 

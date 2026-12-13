@@ -251,3 +251,19 @@ test("the library name cannot be used as a server's instance name", async () => 
   assert.match(out.text, /kept for the mod library/);
   assert.equal(serversDb.getServerBySlug("lib"), undefined);
 });
+
+test("the mods page offers a restart button only to someone who may restart, and the restart page shows the state", async () => {
+  const mods = makeAdmin("restart-mods");
+  const both = makeAdmin("restart-both");
+  serversDb.setPermission(mods.id, serverId("one"), "mods", true);
+  serversDb.setPermission(both.id, serverId("one"), "mods", true);
+  serversDb.setPermission(both.id, serverId("one"), "restart", true);
+  assert.doesNotMatch(await (await get("/s/one/mods", mods.cookie)).text(), /Restart server/);
+  const page = await (await get("/s/one/mods", both.cookie)).text();
+  assert.match(page, /action="\/s\/one\/restart"/);
+  assert.match(page, /Restart server/);
+  // the agent here is the real one on a machine with no dcs process, so the state is a plain text, not a crash
+  assert.match(page, /class="state-line"/);
+  const restartPage = await (await get("/s/one/restart", both.cookie)).text();
+  assert.match(restartPage, /class="state-line"/);
+});

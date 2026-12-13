@@ -1,7 +1,7 @@
 // the pages of the mod library and of each server's mods
 // see docs/Why.md#why-does-the-agent-keep-mods-in-one-library-and-link-them-into-servers
 
-const { layout, escapeHtml } = require("./views");
+const { layout, escapeHtml, serverStateLine } = require("./views");
 
 // section: shared pieces
 
@@ -82,7 +82,7 @@ ${body}`,
 
 // the mods of one server: assigned ones with their switch, and folders put there by hand
 // mods are the assigned library mods with .on set to the running version or null
-function serverModsPage({ admin, server, mods, missing, handInstalled, problem, error, notice }) {
+function serverModsPage({ admin, server, mods, missing, handInstalled, canRestart = false, serverState = null, problem, error, notice }) {
   const libraryLink = admin.can_manage_mod_library ? ' <a href="/admin/mods">Open the mod library</a> to assign mods to servers.' : "";
   const slug = encodeURIComponent(server.slug);
 
@@ -154,6 +154,12 @@ ${
     `Mods — ${server.name}`,
     `${flashLines({ error, notice })}
 <p class="hint">${escapeHtml(CODE_WARNING)} A change applies to the files at once and reaches the running server after its next restart.</p>
+${serverStateLine(serverState)}
+${
+  canRestart
+    ? `<form method="get" action="/s/${slug}/restart" class="restart-hint"><button type="submit" class="destructive">Restart server…</button> <span class="hint">A mod change reaches the running server after a restart.</span></form>`
+    : ""
+}
 ${admin.can_manage_mod_library && !problem ? '<p class="hint">A mod that is not listed here is not assigned to this server. <a href="/admin/mods">Assign it in the mod library.</a></p>' : ""}
 ${body}`,
     { admin, active: "dashboard", pageTitle: `Mods — ${server.name}` }
