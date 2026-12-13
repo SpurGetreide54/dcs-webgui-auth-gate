@@ -2061,3 +2061,21 @@ meets old styles for up to a day.<br>The link now ends in `?v=` and a
 short hash of the file, computed once at start. A changed stylesheet
 gives a new address and is fetched at once, an unchanged one stays
 cached.
+
+## Why does the agent keep mods in one library and link them into servers?
+
+A mod can weigh gigabytes, and several servers on one host often run
+the same one.<br>The agent keeps one copy per mod version in
+`_mod-library` under the saved games root and puts a folder link
+(a junction on Windows) at the mod's own folder inside each server, such
+as `Mods\tech\<name>`.<br>Switching a mod on or off is then a link made
+or removed, so it takes no copy time and no second copy on disk, and a
+server can run its own version.<br>The parent folders stay real folders,
+because DCS and its tools treat a link higher up less reliably.<br>Files
+outside a mod's own folder, such as a hook script, are copied one by
+one. The agent never overwrites an existing file, never writes into
+`Config` or `Logs`, and never writes through a link it did not make.<br>
+`_mod-library` is refused as a server name, because it sits next to the
+instance folders.<br>What is on per server lives in the library's
+`_state` folder, not in the server's folder, so a server folder holds
+nothing of the agent's but the links and copies.

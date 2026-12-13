@@ -1,0 +1,602 @@
+// the mod library on the dcs host and the switching of mods on and off per
+// server, runs inside the windows mission agent and touches only files
+// under the saved games root
+// see docs/Why.md#why-does-the-agent-keep-mods-in-one-library-and-link-them-into-servers
+
+const fs = require("node:fs/promises");
+const path = require("node:path");
+
+// section: constants
+
+// the library folder under the saved games root, never an instance name
+const LIBRARY_DIR_NAME = "_mod-library";
+// the library's folder for what is on per server, and for journals
+const STATE_DIR_NAME = "_state";
+// folders of an instance where a mod's own folder is linked, as <root>/<group>/<name>
+const LINK_ROOTS = ["Mods", "CoreMods", "Liveries"];
+// folders of an instance that a mod may never write into
+const FORBIDDEN_ROOTS = ["config", "logs", LIBRARY_DIR_NAME.toLowerCase()];
+// a mod id or version id, one folder name, never starts with a dot or underscore
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const DEFAULT_ADOPT_VERSION = "1";
+
+// section: small helpers
+
+// one failed operation as the routes hand it on
+function fail(code, error) {
+  return { ok: false, code, error };
+}
+
+// true when a folder name from a request is safe to join into a path
+function isSafeSegment(segment) {
+  return typeof segment === "string" && segment !== "" && segment !== "." && segment !== ".." && !/[\\/:*?"<>|\0]/.test(segment);
+}
+
+// lstat that answers null for a missing path, never follows a link
+async function lstatOrNull(target) {
+  try {
+    return await fs.lstat(target);
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
+    throw err;
+  }
+}
+
+// the id a folder name turns into when a mod is moved into the library
+function idFromFolderName(name) {
+  const cleaned = String(name).replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^[^A-Za-z0-9]+/, "");
+  return cleaned.slice(0, 64);
+}
+
+// writes a json file through a temp file and a rename, so a crash leaves the old one
+async function writeJsonAtomic(file, value) {
+  const tmp = `${file}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
+  await fs.rename(tmp, file);
+}
+
+// reads a json file, or the fallback when it is missing
+async function readJson(file, fallback) {
+  try {
+    return JSON.parse(await fs.readFile(file, "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return fallback;
+    throw err;
+  }
+}
+
+// section: the engine
+
+// one engine per agent, savedGamesRoot is the folder that holds the instances
+// now is injected so tests need no clock
+function createModEngine({ savedGamesRoot, now = Date.now }) {
+  const root = path.resolve(savedGamesRoot);
+  const libraryRoot = path.join(root, LIBRARY_DIR_NAME);
+  const stateDir = path.join(libraryRoot, STATE_DIR_NAME);
+  // one change at a time, a second one is refused
+  let busy = false;
+
+  // section: paths
+
+  const modDir = (modId) => path.join(libraryRoot, modId);
+  const versionDir = (modId, version) => path.join(libraryRoot, modId, "versions", version);
+  const stateFile = (instanceName) => path.join(stateDir, `${instanceName}.json`);
+  const journalFile = (instanceName) => path.join(stateDir, `${instanceName}.journal.json`);
+
+  // makes sure the library and its state folder exist and are real folders
+  async function ensureLibrary() {
+    const existing = await lstatOrNull(libraryRoot);
+    if (existing && !existing.isDirectory()) throw new Error("The mod library path is not a folder.");
+    await fs.mkdir(stateDir, { recursive: true });
+  }
+
+  // true when a link points into the library, so it is one the engine made
+  async function isLibraryLink(target) {
+    const stat = await lstatOrNull(target);
+    if (!stat || !stat.isSymbolicLink()) return false;
+    const pointsTo = path.resolve(path.dirname(target), await fs.readlink(target));
+    return pointsTo === libraryRoot || pointsTo.startsWith(libraryRoot + path.sep);
+  }
+
+  // removes a link and never what it points at
+  async function removeLink(target) {
+    try {
+      await fs.unlink(target);
+    } catch (err) {
+      // case: a windows junction is removed like an empty folder
+      if (err.code === "EPERM" || err.code === "EISDIR") await fs.rmdir(target);
+      else throw err;
+    }
+  }
+
+  // section: state
+
+  // what is on for one server, nothing when no file exists yet
+  async function readState(instanceName) {
+    const state = await readJson(stateFile(instanceName), null);
+    return state && typeof state === "object" && state.enabled ? state : { enabled: {}, changedAt: null };
+  }
+
+  // saves what is on for one server
+  async function writeState(instanceName, state) {
+    await ensureLibrary();
+    await writeJsonAtomic(stateFile(instanceName), state);
+  }
+
+  // the state of every server that has one, by instance name
+  async function readAllStates() {
+    const states = {};
+    let names;
+    try {
+      names = await fs.readdir(stateDir);
+    } catch (err) {
+      if (err.code === "ENOENT") return states;
+      throw err;
+    }
+    for (const name of names) {
+      if (!name.endsWith(".json") || name.endsWith(".journal.json")) continue;
+      const instanceName = name.slice(0, -".json".length);
+      states[instanceName] = await readState(instanceName);
+    }
+    return states;
+  }
+
+  // every path a server's mods own, by relative path with the mod that owns it
+  function ownedPaths(state) {
+    const owned = new Map();
+    for (const [modId, entry] of Object.entries(state.enabled)) {
+      for (const rel of [...entry.links, ...entry.copies]) owned.set(rel, modId);
+    }
+    return owned;
+  }
+
+  // section: the plan for one mod version
+
+  // walks a version folder and lists what goes where, links for a mod's own
+  // folder and file copies for everything else
+  async function buildPlan(source) {
+    const ops = [];
+    // reads one folder level, rel is the path under the instance
+    async function walk(rel) {
+      const parts = rel === "" ? [] : rel.split("/");
+      const entries = await fs.readdir(path.join(source, ...parts), { withFileTypes: true });
+      for (const entry of entries) {
+        const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+        if (entry.isSymbolicLink()) throw new Error(`The version holds a link at ${childRel}.`);
+        // case: a folder a mod may never write into
+        if (parts.length === 0 && FORBIDDEN_ROOTS.includes(entry.name.toLowerCase())) {
+          throw new Error(`The mod wants to write into ${entry.name}, which a mod may not do.`);
+        }
+        // case: the mod's own folder, one link
+        if (entry.isDirectory() && parts.length === 2 && LINK_ROOTS.includes(parts[0])) {
+          ops.push({ type: "link", rel: childRel });
+        // case: any other folder, look inside
+        } else if (entry.isDirectory()) {
+          await walk(childRel);
+        // case: a plain file, copied
+        } else if (entry.isFile()) {
+          ops.push({ type: "copy", rel: childRel });
+        } else {
+          throw new Error(`The version holds something that is not a file or folder at ${childRel}.`);
+        }
+      }
+    }
+    await walk("");
+    return ops;
+  }
+
+  // checks every planned path against the instance, returns the first problem or null
+  async function findConflict(instanceDir, ops, owned) {
+    for (const op of ops) {
+      const parts = op.rel.split("/");
+      let current = instanceDir;
+      // each folder on the way must be missing or a real folder
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        current = path.join(current, parts[i]);
+        const stat = await lstatOrNull(current);
+        if (!stat) break;
+        if (stat.isSymbolicLink()) return `${parts.slice(0, i + 1).join("/")} is a link, nothing is written through links.`;
+        if (!stat.isDirectory()) return `${parts.slice(0, i + 1).join("/")} is a file where a folder is needed.`;
+      }
+      const target = path.join(instanceDir, ...parts);
+      if (await lstatOrNull(target)) {
+        const owner = owned.get(op.rel);
+        return owner ? `${op.rel} is already used by the mod ${owner}.` : `${op.rel} already exists on this server, it is not overwritten.`;
+      }
+    }
+    return null;
+  }
+
+  // section: switching on
+
+  // makes the folders on the way, returns the ones it created
+  async function makeParents(instanceDir, rel, created) {
+    const parts = rel.split("/").slice(0, -1);
+    let current = instanceDir;
+    for (let i = 0; i < parts.length; i += 1) {
+      current = path.join(current, parts[i]);
+      if (!(await lstatOrNull(current))) {
+        await fs.mkdir(current);
+        created.push(parts.slice(0, i + 1).join("/"));
+      }
+    }
+  }
+
+  // removes what a half done switch-on made, never anything else
+  async function rollback(instanceDir, made, createdDirs) {
+    for (const rel of [...made].reverse()) {
+      const target = path.join(instanceDir, ...rel.split("/"));
+      try {
+        if (await isLibraryLink(target)) await removeLink(target);
+        else await fs.unlink(target);
+      } catch {
+        // case: already gone
+      }
+    }
+    for (const rel of [...createdDirs].reverse()) {
+      try {
+        await fs.rmdir(path.join(instanceDir, ...rel.split("/")));
+      } catch {
+        // case: not empty or gone, leave it
+      }
+    }
+  }
+
+  // puts one version of a mod onto one server, all or nothing
+  async function switchOn(instanceName, instanceDir, modId, version) {
+    const state = await readState(instanceName);
+    // case: this mod is on already, the caller switches the version instead
+    if (state.enabled[modId]) return fail("already-on", `${modId} is already on, version ${state.enabled[modId].version}.`);
+    const source = versionDir(modId, version);
+    const sourceStat = await lstatOrNull(source);
+    // case: no such version in the library
+    if (!sourceStat || !sourceStat.isDirectory() || sourceStat.isSymbolicLink()) return fail("no-version", `${modId} has no version ${version} in the library.`);
+
+    let ops;
+    try {
+      ops = await buildPlan(source);
+    } catch (err) {
+      return fail("bad-version", err.message);
+    }
+    // case: a version without any file
+    if (ops.length === 0) return fail("empty-version", `Version ${version} of ${modId} holds no files.`);
+    const conflict = await findConflict(instanceDir, ops, ownedPaths(state));
+    // case: something is in the way, nothing is written
+    if (conflict) return fail("conflict", conflict);
+
+    await ensureLibrary();
+    // the journal names what is about to be made, so a crash can be undone
+    await writeJsonAtomic(journalFile(instanceName), { modId, version, planned: ops.map((op) => op.rel), startedAt: now() });
+    const made = [];
+    const createdDirs = [];
+    try {
+      for (const op of ops) {
+        await makeParents(instanceDir, op.rel, createdDirs);
+        const target = path.join(instanceDir, ...op.rel.split("/"));
+        const from = path.join(source, ...op.rel.split("/"));
+        // case: a mod folder, a link
+        if (op.type === "link") await fs.symlink(from, target, "junction");
+        // case: a file, copied and never overwriting
+        else await fs.copyFile(from, target, fs.constants.COPYFILE_EXCL);
+        made.push(op.rel);
+      }
+    } catch (err) {
+      await rollback(instanceDir, made, createdDirs);
+      await fs.rm(journalFile(instanceName), { force: true });
+      return fail("failed", `Switching on failed and was undone: ${err.message}`);
+    }
+    state.enabled[modId] = {
+      version,
+      links: ops.filter((op) => op.type === "link").map((op) => op.rel),
+      copies: ops.filter((op) => op.type === "copy").map((op) => op.rel),
+      dirs: createdDirs,
+      since: now(),
+    };
+    state.changedAt = now();
+    await writeState(instanceName, state);
+    await fs.rm(journalFile(instanceName), { force: true });
+    return { ok: true, version, links: state.enabled[modId].links.length, copies: state.enabled[modId].copies.length };
+  }
+
+  // section: switching off
+
+  // takes one mod off one server, what is not ours stays
+  async function switchOff(instanceName, instanceDir, modId) {
+    const state = await readState(instanceName);
+    const entry = state.enabled[modId];
+    // case: it is not on
+    if (!entry) return fail("not-on", `${modId} is not on for this server.`);
+    const left = [];
+    for (const rel of entry.links) {
+      const target = path.join(instanceDir, ...rel.split("/"));
+      // case: still our link, remove it and nothing behind it
+      if (await isLibraryLink(target)) await removeLink(target);
+      // case: gone already
+      else if (!(await lstatOrNull(target))) continue;
+      // case: replaced by something that is not our link, leave it alone
+      else left.push(rel);
+    }
+    for (const rel of entry.copies) {
+      const target = path.join(instanceDir, ...rel.split("/"));
+      const stat = await lstatOrNull(target);
+      if (stat && stat.isFile()) await fs.unlink(target);
+    }
+    for (const rel of [...entry.dirs].reverse()) {
+      try {
+        await fs.rmdir(path.join(instanceDir, ...rel.split("/")));
+      } catch {
+        // case: not empty or gone, leave it
+      }
+    }
+    delete state.enabled[modId];
+    state.changedAt = now();
+    await writeState(instanceName, state);
+    return { ok: true, left };
+  }
+
+  // runs one change with the one-at-a-time guard
+  async function exclusive(work) {
+    // case: another change is running
+    if (busy) return fail("busy", "Another mod change is running, try again in a moment.");
+    busy = true;
+    try {
+      return await work();
+    } finally {
+      busy = false;
+    }
+  }
+
+  // validates an id pair from a request
+  function checkIds(modId, version) {
+    if (typeof modId !== "string" || !ID_RE.test(modId)) return fail("bad-id", "The mod id is not valid.");
+    if (version !== undefined && (typeof version !== "string" || !ID_RE.test(version))) return fail("bad-id", "The version is not valid.");
+    return null;
+  }
+
+  // the instance folder must be a real folder
+  async function checkInstance(instanceDir) {
+    const stat = await lstatOrNull(instanceDir);
+    if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return fail("no-instance", "The server folder was not found.");
+    return null;
+  }
+
+  // switches a mod on, or moves it to another version when it is on
+  async function enable({ instanceName, instanceDir, modId, version }) {
+    // case: a switch-on always names a version
+    if (version === undefined) return fail("bad-id", "The version is not valid.");
+    const bad = checkIds(modId, version) || (await checkInstance(instanceDir));
+    if (bad) return bad;
+    return exclusive(async () => {
+      const state = await readState(instanceName);
+      const current = state.enabled[modId];
+      // case: already on this version
+      if (current && current.version === version) return { ok: true, version, unchanged: true };
+      // case: on another version, switch off first and put the old one back on failure
+      if (current) {
+        const off = await switchOff(instanceName, instanceDir, modId);
+        if (!off.ok) return off;
+        const on = await switchOn(instanceName, instanceDir, modId, version);
+        if (!on.ok) {
+          const back = await switchOn(instanceName, instanceDir, modId, current.version);
+          return fail(on.code, `${on.error}${back.ok ? " The old version is on again." : " The old version could not be put back."}`);
+        }
+        return on;
+      }
+      // case: not on yet
+      return switchOn(instanceName, instanceDir, modId, version);
+    });
+  }
+
+  // switches a mod off
+  async function disable({ instanceName, instanceDir, modId }) {
+    const bad = checkIds(modId) || (await checkInstance(instanceDir));
+    if (bad) return bad;
+    return exclusive(() => switchOff(instanceName, instanceDir, modId));
+  }
+
+  // section: the library
+
+  // every mod with its versions, and the servers each version is on
+  async function listLibrary() {
+    const states = await readAllStates();
+    const mods = [];
+    let names = [];
+    try {
+      names = await fs.readdir(libraryRoot);
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    for (const modId of names.sort()) {
+      if (!ID_RE.test(modId)) continue;
+      const dir = modDir(modId);
+      const stat = await lstatOrNull(dir);
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) continue;
+      const meta = await readJson(path.join(dir, "mod.json"), {});
+      let versionNames = [];
+      try {
+        versionNames = await fs.readdir(path.join(dir, "versions"));
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+      }
+      const versions = versionNames
+        .filter((v) => ID_RE.test(v))
+        .sort()
+        .map((version) => ({
+          id: version,
+          enabledOn: Object.entries(states)
+            .filter(([, state]) => state.enabled[modId] && state.enabled[modId].version === version)
+            .map(([instanceName]) => instanceName),
+        }));
+      mods.push({ id: modId, name: typeof meta.name === "string" && meta.name ? meta.name : modId, versions });
+    }
+    return { mods };
+  }
+
+  // deletes one version, or the whole mod with no version given, while no server has it on
+  async function deleteFromLibrary({ modId, version }) {
+    const bad = checkIds(modId, version);
+    if (bad) return bad;
+    return exclusive(async () => {
+      const states = await readAllStates();
+      const users = Object.entries(states)
+        .filter(([, state]) => state.enabled[modId] && (version === undefined || state.enabled[modId].version === version))
+        .map(([instanceName]) => instanceName);
+      // case: a server runs it
+      if (users.length) return fail("in-use", `${modId} is on for ${users.join(", ")}. Switch it off there first.`);
+      const dir = version === undefined ? modDir(modId) : versionDir(modId, version);
+      const stat = await lstatOrNull(dir);
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return fail("not-found", "Nothing to delete.");
+      await fs.rm(dir, { recursive: true });
+      // case: the last version went, the mod goes with it
+      if (version !== undefined) {
+        let rest = [];
+        try {
+          rest = await fs.readdir(path.join(modDir(modId), "versions"));
+        } catch {
+          rest = [];
+        }
+        if (rest.length === 0) await fs.rm(modDir(modId), { recursive: true, force: true });
+      }
+      return { ok: true };
+    });
+  }
+
+  // section: one server
+
+  // folders under the instance that look like a mod and are not ours
+  async function listHandInstalled(instanceDir, owned) {
+    const found = [];
+    for (const rootName of LINK_ROOTS) {
+      let groups = [];
+      try {
+        groups = await fs.readdir(path.join(instanceDir, rootName), { withFileTypes: true });
+      } catch (err) {
+        if (err.code === "ENOENT" || err.code === "ENOTDIR") continue;
+        throw err;
+      }
+      for (const group of groups) {
+        if (!group.isDirectory()) continue;
+        let items = [];
+        try {
+          items = await fs.readdir(path.join(instanceDir, rootName, group.name), { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const item of items) {
+          const rel = `${rootName}/${group.name}/${item.name}`;
+          // case: a real folder that no library mod made, a link is never listed
+          if (item.isDirectory() && !item.isSymbolicLink() && !owned.has(rel)) found.push({ rel, root: rootName, group: group.name, name: item.name });
+        }
+      }
+    }
+    return found;
+  }
+
+  // what is on for one server, and what was put there by hand
+  async function serverState({ instanceName, instanceDir }) {
+    const bad = await checkInstance(instanceDir);
+    if (bad) return bad;
+    const state = await readState(instanceName);
+    const enabled = Object.entries(state.enabled).map(([modId, entry]) => ({ modId, version: entry.version, since: entry.since }));
+    const handInstalled = await listHandInstalled(instanceDir, ownedPaths(state));
+    return { ok: true, enabled, handInstalled, changedAt: state.changedAt };
+  }
+
+  // moves a hand-installed folder into the library and links it back, so it keeps working
+  async function adopt({ instanceName, instanceDir, rel, modId, version = DEFAULT_ADOPT_VERSION }) {
+    const bad = (await checkInstance(instanceDir)) || checkIds(typeof modId === "string" ? modId : "x", version);
+    if (bad) return bad;
+    const parts = typeof rel === "string" ? rel.split("/") : [];
+    // case: a path that is not a mod folder of the form <root>/<group>/<name>
+    if (parts.length !== 3 || !LINK_ROOTS.includes(parts[0]) || !parts.every(isSafeSegment)) {
+      return fail("bad-path", `A hand-installed mod is a folder like ${LINK_ROOTS[0]}/<group>/<name>.`);
+    }
+    const id = modId === undefined ? idFromFolderName(parts[2]) : modId;
+    if (typeof id !== "string" || !ID_RE.test(id)) return fail("bad-id", "The mod id is not valid.");
+    return exclusive(async () => {
+      const state = await readState(instanceName);
+      const target = path.join(instanceDir, ...parts);
+      const stat = await lstatOrNull(target);
+      // case: nothing there, a link, or already ours
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || ownedPaths(state).has(rel)) return fail("not-hand-installed", `${rel} is not a hand-installed folder.`);
+      // case: the library has this version already
+      if (await lstatOrNull(versionDir(id, version))) return fail("exists", `The library has ${id} version ${version} already, pick another name.`);
+      // case: this server already runs a mod of this id
+      if (state.enabled[id]) return fail("exists", `${id} is on for this server already, pick another name.`);
+
+      await ensureLibrary();
+      // what the failure paths remove, the mod folder only when this call made it
+      const modExisted = Boolean(await lstatOrNull(modDir(id)));
+      const cleanUp = async () => {
+        await fs.rm(versionDir(id, version), { recursive: true, force: true });
+        if (!modExisted) await fs.rm(modDir(id), { recursive: true, force: true });
+      };
+      const home = path.join(versionDir(id, version), parts[0], parts[1]);
+      await fs.mkdir(home, { recursive: true });
+      const moved = path.join(home, parts[2]);
+      try {
+        await fs.rename(target, moved);
+      } catch (err) {
+        await cleanUp();
+        return fail("failed", `The folder could not be moved into the library: ${err.message}`);
+      }
+      try {
+        await fs.symlink(moved, target, "junction");
+      } catch (err) {
+        // case: the link failed, put the folder back where it was
+        await fs.rename(moved, target);
+        await cleanUp();
+        return fail("failed", `The folder was put back, the link could not be made: ${err.message}`);
+      }
+      const metaFile = path.join(modDir(id), "mod.json");
+      if (!(await lstatOrNull(metaFile))) await writeJsonAtomic(metaFile, { name: parts[2], created: now() });
+      state.enabled[id] = { version, links: [rel], copies: [], dirs: [], since: now() };
+      state.changedAt = now();
+      await writeState(instanceName, state);
+      return { ok: true, modId: id, version };
+    });
+  }
+
+  // section: crash recovery
+
+  // undoes a switch-on that a crash cut off, run once when the agent starts
+  async function recover() {
+    let names = [];
+    try {
+      names = await fs.readdir(stateDir);
+    } catch (err) {
+      if (err.code === "ENOENT") return [];
+      throw err;
+    }
+    const undone = [];
+    for (const name of names.filter((n) => n.endsWith(".journal.json"))) {
+      const instanceName = name.slice(0, -".journal.json".length);
+      const journal = await readJson(path.join(stateDir, name), null);
+      const state = await readState(instanceName);
+      const instanceDir = path.join(root, instanceName);
+      // case: the switch finished and only the journal was left
+      if (journal && !state.enabled[journal.modId]) {
+        for (const rel of [...journal.planned].reverse()) {
+          const target = path.join(instanceDir, ...rel.split("/"));
+          if (await isLibraryLink(target)) await removeLink(target);
+          else {
+            const stat = await lstatOrNull(target);
+            if (stat && stat.isFile()) await fs.unlink(target);
+          }
+        }
+        undone.push(`${instanceName}/${journal.modId}`);
+      }
+      await fs.rm(path.join(stateDir, name), { force: true });
+    }
+    return undone;
+  }
+
+  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, recover };
+}
+
+module.exports = {
+  LIBRARY_DIR_NAME,
+  LINK_ROOTS,
+  ID_RE,
+  createModEngine,
+};
