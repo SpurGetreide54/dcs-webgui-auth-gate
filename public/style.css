@@ -268,6 +268,20 @@ ul.server-list li.server-row {
 .status-red { --dot: var(--accent-red); }
 .status-grey { --dot: var(--text-muted); box-shadow: none; }
 
+/* the mod library cards and the small forms inside the mod tables */
+.mod-card {
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.mod-card h2 { margin-top: 0; }
+.mod-card fieldset label { display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 1rem; }
+.mod-card form + form { margin-top: 0.75rem; }
+.inline-form { display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.5rem; }
+.mod-actions { white-space: nowrap; }
+
 fieldset {
   border: 1px solid var(--border);
   border-radius: 4px;
