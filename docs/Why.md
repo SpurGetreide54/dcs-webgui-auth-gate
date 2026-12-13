@@ -2128,3 +2128,15 @@ address, also after a redirect.<br>A download must announce its size, so the
 disk rule (twice the package and 10 GB free) can be applied before one byte is
 written, and the agent stops when more arrives than was announced.<br>A login
 given for one host is never sent on to another host that a redirect names.
+
+## Why does the agent use a Nextcloud login flow and keep the app password in memory?
+
+Some mod links are Nextcloud links that need a login, and the user must not
+type a Nextcloud password into a game server's page.<br>The agent asks
+Nextcloud to open a login (Login Flow v2). The user logs in at their own
+Nextcloud in a new tab, and Nextcloud hands the agent an app password made for
+this one job.<br>The agent keeps it in memory only, never writes or logs it,
+never shows it to the gate, and revokes it as soon as the download ends,
+fails, is cancelled, or waits too long for a choice.<br>The login and polling
+addresses must belong to the same server as the link, so a wrong answer cannot
+send the agent to another host.

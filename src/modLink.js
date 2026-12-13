@@ -86,7 +86,7 @@ function request({ url, method = "GET", headers = {}, body, auth, options = {} }
     const client = isHttps ? https : http;
     const req = client.request(
       target,
-      { method, headers: finalHeaders, timeout: REQUEST_TIMEOUT_MS, lookup: options.allowPrivate ? undefined : safeLookup },
+      { method, headers: finalHeaders, timeout: REQUEST_TIMEOUT_MS, signal: options.signal, lookup: options.allowPrivate ? undefined : safeLookup },
       (res) => resolve({ status: res.statusCode, headers: res.headers, res })
     );
     req.on("timeout", () => req.destroy(new Error("The server did not answer in time.")));
@@ -207,7 +207,8 @@ async function resolveShare(link, { password, file, options }) {
 
 // downloads one url into a file, the size must be announced and is never exceeded
 // checkSpace(bytes) answers the disk rule, onProgress(received, total) reports
-async function downloadFile({ url, auth, destDir, fallbackName, maxBytes, checkSpace, onProgress, options }) {
+// shouldStop() true ends the download and removes the file
+async function downloadFile({ url, auth, destDir, fallbackName, maxBytes, checkSpace, onProgress, shouldStop, options }) {
   const result = await requestFollowing({ url, auth, options });
   if (result.status === 401) {
     result.res.resume();
@@ -251,6 +252,11 @@ async function downloadFile({ url, auth, destDir, fallbackName, maxBytes, checkS
           result.res.destroy(new Error("The server sent more than it announced."));
           return;
         }
+        // case: the user cancelled the download
+        if (shouldStop && shouldStop()) {
+          result.res.destroy(new Error("The download was cancelled."));
+          return;
+        }
         if (onProgress) onProgress(received, total);
       });
       result.res.on("error", reject);
@@ -275,7 +281,7 @@ async function downloadFile({ url, auth, destDir, fallbackName, maxBytes, checkS
 }
 
 // downloads from a typed link: share or plain, answers ok with the file name, or what is still needed
-async function fetchFromLink({ link, user, password, file, destDir, maxBytes, checkSpace, onProgress, options = {} }) {
+async function fetchFromLink({ link, user, password, file, destDir, maxBytes, checkSpace, onProgress, shouldStop, options = {} }) {
   const parsed = typeof link === "string" ? parseLink(link) : link;
   if (parsed.error) return { ok: false, error: parsed.error };
   try {
@@ -284,13 +290,13 @@ async function fetchFromLink({ link, user, password, file, destDir, maxBytes, ch
       const found = await resolveShare(parsed, { password, file, options });
       if (found.error) return { ok: false, error: found.error };
       if (found.needs) return { ok: false, needs: found.needs, choices: found.choices };
-      return await downloadFile({ url: found.url, auth: found.auth, destDir, fallbackName: found.name, maxBytes, checkSpace, onProgress, options });
+      return await downloadFile({ url: found.url, auth: found.auth, destDir, fallbackName: found.name, maxBytes, checkSpace, onProgress, shouldStop, options });
     }
     // case: a link that needs a nextcloud login, the caller starts the login flow
     if (parsed.kind === "login") return { ok: false, needs: "login" };
     // case: any other https link, with an optional user and password
     const auth = user ? { user, password: password || "" } : undefined;
-    return await downloadFile({ url: parsed.url, auth, destDir, maxBytes, checkSpace, onProgress, options });
+    return await downloadFile({ url: parsed.url, auth, destDir, maxBytes, checkSpace, onProgress, shouldStop, options });
   } catch (err) {
     return { ok: false, error: `The link could not be fetched: ${err.message}` };
   }
