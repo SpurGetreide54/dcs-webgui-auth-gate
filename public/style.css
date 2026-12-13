@@ -281,6 +281,8 @@ ul.server-list li.server-row {
 .mod-card form + form { margin-top: 0.75rem; }
 .inline-form { display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.5rem; }
 .mod-actions { white-space: nowrap; }
+.state-line { display: flex; align-items: center; gap: 0.6rem; }
+.restart-hint { margin: 0.75rem 0; }
 
 fieldset {
   border: 1px solid var(--border);

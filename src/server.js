@@ -1184,12 +1184,16 @@ function otherRestartableServers(req) {
 }
 
 app.get("/s/:slug/restart", requireServerAccess({ permission: "restart" }), asyncHandler(async (req, res) => {
-  const status = await fetchRestartStatus(req.dcsServer.instance_name);
+  const [status, states] = await Promise.all([
+    fetchRestartStatus(req.dcsServer.instance_name),
+    serverStatus.fetchServerStatuses([req.dcsServer]),
+  ]);
   res.send(
     views.restartPage({
       admin: req.admin,
       server: req.dcsServer,
       status,
+      serverState: states[req.dcsServer.slug],
       others: otherRestartableServers(req),
       texts: savedRestartTexts(),
       ...flash.readFlash(req, res),

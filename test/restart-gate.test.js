@@ -57,8 +57,8 @@ const getPage = async (url, cookie) => {
   return { res, text: await res.text() };
 };
 
-// only the calls that change something, the page reads also ask for the status
-const postCalls = () => agentCalls.filter((c) => c.method === "POST");
+// only the calls that change something, the page reads also ask for the status and the state
+const postCalls = () => agentCalls.filter((c) => c.method === "POST" && c.url !== "/admin/status");
 const restartCalls = () => agentCalls.filter((c) => c.method === "POST" && /^\/admin\/restart\/[^/]+$/.test(c.url));
 const GOOD = { delay: "10", warn: "Restart in {time}.", now: "Going down.", cancelled: "Never mind." };
 

@@ -865,8 +865,19 @@ function restartStatusSection(status) {
   return "";
 }
 
+// the state dot, its text and the player count of one server, from the status route's shape
+function serverStateLine(state) {
+  if (!state) return "";
+  const color = ["green", "yellow", "orange", "red", "grey"].includes(state.color) ? state.color : "grey";
+  const players =
+    typeof state.players === "number"
+      ? ` <span class="player-count">${state.players}${typeof state.maxPlayers === "number" ? ` / ${state.maxPlayers}` : ""} players</span>`
+      : "";
+  return `<p class="state-line"><span class="status-dot status-${color}" aria-hidden="true"></span> <strong>${escapeHtml(state.text)}</strong>${players}</p>`;
+}
+
 // a server's restart page: status, the red button with its confirm dialog, cancel
-function restartPage({ admin, server, status = { state: "idle" }, others = [], texts, error, notice }) {
+function restartPage({ admin, server, status = { state: "idle" }, serverState = null, others = [], texts, error, notice }) {
   const slug = encodeURIComponent(server.slug);
   const busy = status.state === "counting" || status.state === "restarting";
   const canStart = !status.unsupported && !status.unreachable && !busy;
@@ -924,6 +935,7 @@ function restartPage({ admin, server, status = { state: "idle" }, others = [], t
     `Restart — ${server.name}`,
     `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${notice ? `<p>${escapeHtml(notice)}</p>` : ""}
+${serverStateLine(serverState)}
 ${restartStatusSection(status)}
 ${cancel}
 ${dialog}`,
@@ -1066,6 +1078,7 @@ ${filterForm}
 module.exports = {
   escapeHtml,
   layout,
+  serverStateLine,
   loginPage,
   setupPage,
   dashboardPage,
