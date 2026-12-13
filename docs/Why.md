@@ -2094,3 +2094,14 @@ agent cannot know a mod's category, and a livery needs its unit, which no
 archive says.<br>A mod made of several archives is one library version:
 the parts merge into the same folders, and two parts that bring the same
 file are refused, because a silent overwrite would hide which one wins.
+
+## Why does the agent run 7-Zip as a program and check the list first?
+
+A mod archive may be a zip, a 7z or a rar, and the agent is one
+bundled program with no archive library for all three.<br>It runs
+`7z.exe` from the agent folder with the arguments as a list, never through a
+shell, so a file name cannot become a command.<br>Before anything is
+unpacked it reads the archive's list and refuses a link, an encrypted
+file, an empty archive, or a path that leaves its folder. The same list gives the
+unpacked size for the disk check.<br>After unpacking, the agent checks
+again for links, because the list is only what the archive claims.
