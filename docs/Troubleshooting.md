@@ -26,6 +26,21 @@ the service.<br>It generates a fresh token on the next start.<br>Or re-run
 value.<br>Either way, update `MISSION_AGENT_TOKEN` on the auth-gate side
 to match afterward.
 
+## The agent log says it is waiting for its bind address
+
+The agent was installed with `-AgentBindAddress`, and that address is not
+on the host yet. The log line reads "Waiting for `<address>` to come up,
+listen failed with EADDRNOTAVAIL".<br>A host whose network interface
+comes up late after a boot, such as a Hyper-V virtual switch, shows this
+for a short while. The agent tries again every 5 seconds and starts
+listening by itself once the address exists. The log then says it is
+listening.<br>The line repeats once a minute. If it never stops, the
+address is wrong or never assigned: check it with
+`Get-NetIPAddress`, then run `install.ps1` again with the right
+`-AgentBindAddress`.<br>Another error at the same step, such as
+`EADDRINUSE`, is not waited on. The agent stops with a log line and the
+service restarts it. Another program holds the port in that case.
+
 ## Login keeps looping back to the login page
 
 `COOKIE_SECURE=true` needs real HTTPS in front of the auth-gate.<br>Without it, the browser never sends the session cookie back.<br>Put a
