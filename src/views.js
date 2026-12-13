@@ -724,14 +724,39 @@ ${access.canDelete ? missionTrashSection(server, trash) : ""}`,
   );
 }
 
+// the channel selector on the update page, automatic names what it
+// currently resolves to
+// see docs/Why.md#why-do-update-channels-use-a-signed-record-instead-of-the-version-suffix
+function channelForm(channelState) {
+  const label = (channel) => channel.charAt(0).toUpperCase() + channel.slice(1);
+  const options = [
+    { value: "", text: `Automatic (currently ${channelState.channel})` },
+    { value: "alpha", text: "Alpha" },
+    { value: "beta", text: "Beta" },
+    { value: "stable", text: "Stable" },
+  ]
+    .map((o) => `<option value="${o.value}"${o.value === channelState.setting ? " selected" : ""}>${escapeHtml(o.text)}</option>`)
+    .join("");
+  // case: no channel record was published, every gate follows the newest release
+  const hint = channelState.available.length
+    ? `Alpha takes every release, beta takes beta and stable, stable takes only stable. Switching never installs an older version, the gate stays where it is until something newer is offered. Automatic follows the most mature channel that has a release, so it leaves alpha once a beta exists. Now: ${escapeHtml(label(channelState.channel))}.`
+    : `No channel record has been published yet, so every install follows the newest release whatever its channel.`;
+  return `<form method="post" action="/admin/update/channel">
+  <label>Update channel <select name="channel">${options}</select></label>
+  <button type="submit">Save</button>
+  <p class="hint">${hint}</p>
+</form>`;
+}
+
 // the software-update tab: current version, last check, update button
-function updatePage({ admin, currentVersion, updateState, error, notice }) {
+function updatePage({ admin, currentVersion, updateState, channelState, error, notice }) {
   const hasUpdate = Boolean(updateState.available_version);
   const checkedLabel = updateState.last_checked_at ? `${updateState.last_checked_at.slice(0, 16).replace("T", " ")} UTC` : "never";
 
   const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${notice ? `<p>${escapeHtml(notice)}</p>` : ""}
 <p>Running version <strong>${escapeHtml(currentVersion)}</strong>. Last checked: ${escapeHtml(checkedLabel)}.</p>
+${channelForm(channelState)}
 <form method="post" action="/admin/update/check">
   <button type="submit">Check now</button>
 </form>
@@ -743,7 +768,7 @@ ${updateState.needs_service_update ? `<p class="error">This release needs a manu
   <p>Updates both this auth-gate and the mission-agent, staged into the idle slot, then restarts into it. Rolls back automatically on crash.</p>
   <button type="submit">Update now</button>
 </form>`
-    : `<p>You're running the latest version. Checked automatically once an hour.</p>`
+    : `<p>You're running the latest version of the ${escapeHtml(channelState.channel)} channel. Checked automatically once an hour.</p>`
 }`;
 
   return layout("Update — DCS Control Panel", body, { admin, active: "update", pageTitle: "Software update" });

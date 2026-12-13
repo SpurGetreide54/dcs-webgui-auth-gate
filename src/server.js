@@ -694,9 +694,22 @@ updateRouter.get("/", (req, res) => {
       admin: req.admin,
       currentVersion: updateCheck.getCurrentVersion(),
       updateState: updateCheck.getUpdateState(),
+      channelState: updateCheck.getChannelState(),
       ...flash.readFlash(req, res),
     })
   );
+});
+
+// saves the channel this gate follows, an empty value means automatic
+updateRouter.post("/channel", express.urlencoded({ extended: false }), (req, res) => {
+  const value = typeof req.body.channel === "string" ? req.body.channel : "";
+  try {
+    updateCheck.setUpdateChannel(value);
+    flash.setFlash(res, { notice: "Update channel saved. It applies from the next check." });
+  } catch (err) {
+    flash.setFlash(res, { error: err.message });
+  }
+  res.redirect("/admin/update");
 });
 
 updateRouter.post("/check", asyncHandler(async (req, res) => {

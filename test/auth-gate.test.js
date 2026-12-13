@@ -1327,6 +1327,38 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
     assert.match(updatePageHtml, /latest version/i);
     assert.match(updatePageHtml, /<form method="post" action="\/admin\/update\/check">/, "the update page must offer a manual check button");
 
+    // update channel selector: site-admin only, saves a known channel,
+    // refuses an unknown one, and goes back to automatic when emptied
+    assert.match(updatePageHtml, /<form method="post" action="\/admin\/update\/channel">/, "the update page must offer the channel selector");
+    assert.match(updatePageHtml, /<option value="" selected>Automatic \(currently alpha\)<\/option>/, "automatic starts selected and names the channel in effect");
+    const forbiddenChannelSave = await fetch(`${base}/admin/update/channel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: serverAdminCookie },
+      body: "channel=beta",
+      redirect: "manual",
+    });
+    assert.equal(forbiddenChannelSave.status, 403, "a non-site-admin must not change the update channel");
+    const savedChannelRes = await postAndFollowFlash(`${base}/admin/update/channel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: siteAdminCookie },
+      body: "channel=beta",
+    });
+    const savedChannelHtml = await savedChannelRes.text();
+    assert.match(savedChannelHtml, /Update channel saved/);
+    assert.match(savedChannelHtml, /<option value="beta" selected>Beta<\/option>/, "the saved channel must be the selected option");
+    const unknownChannelRes = await postAndFollowFlash(`${base}/admin/update/channel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: siteAdminCookie },
+      body: "channel=nightly",
+    });
+    assert.match(await unknownChannelRes.text(), /Unknown channel/);
+    await postAndFollowFlash(`${base}/admin/update/channel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: siteAdminCookie },
+      body: "channel=",
+    });
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'update_channel'").get().value, "", "an empty value must go back to automatic");
+
     db.prepare("UPDATE update_state SET available_version = ?, changelog_url = ? WHERE id = 1").run("9.9.9", "https://example.test/changelog");
     const dashAfterUpdate = await (await fetch(`${base}/`, { headers: { Cookie: siteAdminCookie } })).text();
     assert.match(dashAfterUpdate, /href="\/admin\/update"/, "update nav item must appear once update_state has an available version");
