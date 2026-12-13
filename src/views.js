@@ -31,6 +31,18 @@ function escapeHtml(str) {
 }
 
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
+
+// a short hash of the stylesheet, added to its link so a browser that
+// cached the old file for a day fetches the new one after an update
+// see docs/Why.md#why-does-the-stylesheet-link-carry-a-content-hash
+const STYLE_VERSION = (() => {
+  try {
+    return require("node:crypto").createHash("sha256").update(fs.readFileSync(path.join(PUBLIC_DIR, "style.css"))).digest("hex").slice(0, 10);
+  } catch {
+    // case: no stylesheet to hash, the link goes without a version
+    return "";
+  }
+})();
 const ICONS_DIR = path.join(PUBLIC_DIR, "icons");
 const iconCache = new Map();
 
@@ -123,7 +135,7 @@ function layout(title, body, { admin, active, pageTitle } = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <link rel="icon" href="/assets/logo.png">
-<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="/assets/style.css${STYLE_VERSION ? `?v=${STYLE_VERSION}` : ""}">
 </head>
 <body>
 ${navbar}

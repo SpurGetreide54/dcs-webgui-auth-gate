@@ -2052,3 +2052,12 @@ count is cached for 60 seconds because it changes with a restart only.
 A dedicated server joins its own player list as a player, so the list
 is one longer than the number of people on it.<br>The dashboard shows
 the list length minus one, never below zero.
+
+## Why does the stylesheet link carry a content hash?
+
+Static files get a one-day cache lifetime, so a browser that loaded the
+stylesheet yesterday keeps using it after an update. A new page then
+meets old styles for up to a day.<br>The link now ends in `?v=` and a
+short hash of the file, computed once at start. A changed stylesheet
+gives a new address and is fetched at once, an unchanged one stays
+cached.

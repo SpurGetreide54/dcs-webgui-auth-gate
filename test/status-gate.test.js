@@ -147,3 +147,9 @@ test("the dashboard without servers has no script", async () => {
   const html = await (await get("/", admin.cookie)).text();
   assert.doesNotMatch(html, /status\.json/);
 });
+
+test("the stylesheet link carries a hash, so an update is not hidden by the cache", async () => {
+  const admin = makeAdmin("status-style");
+  const html = await (await get("/", admin.cookie)).text();
+  assert.match(html, /href="\/assets\/style\.css\?v=[0-9a-f]{10}"/);
+});
