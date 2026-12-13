@@ -3,7 +3,7 @@
 // see docs/Why.md#why-does-the-agent-run-the-restart-countdown-itself
 
 const { execFile } = require("node:child_process");
-const crypto = require("node:crypto");
+const { controlRequest, LOCAL_WEB_KEY } = require("./controlPort");
 
 // section: constants
 
@@ -12,8 +12,6 @@ const crypto = require("node:crypto");
 const WARNING_MARKS_SECONDS = [900, 600, 300, 240, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1];
 const MAX_DELAY_MINUTES = 240;
 const MAX_TEXT_LENGTH = 200;
-// the web key a dcs server accepts from a local client
-const LOCAL_WEB_KEY = "DigitalCombatSimulator.com";
 const DCS_SERVER_EXE = "DCS_server.exe";
 // the chat lines used when a request leaves one out
 const DEFAULT_TEXTS = {
@@ -146,18 +144,7 @@ function formatDuration(totalSeconds) {
 // sends one chat line to everyone on a server through its webgui
 // control port, the same request the webgui's own chat box makes
 async function sendChat({ port, text, webKey = LOCAL_WEB_KEY, timeoutMs = 5000 }) {
-  const key = crypto.createHash("sha256").update(webKey, "utf8").digest();
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv("aes-256-cbc", key, iv);
-  const plain = JSON.stringify({ uri: "sendChat", msg: text, all: true });
-  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  const res = await fetch(`http://127.0.0.1:${port}/encryptedRequest`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ct: encrypted.toString("base64"), iv: iv.toString("base64") }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`the control port answered ${res.status}`);
+  await controlRequest({ port, uri: "sendChat", body: { msg: text, all: true }, webKey, timeoutMs });
 }
 
 // the warnings of a countdown: seconds after the start, and seconds left
