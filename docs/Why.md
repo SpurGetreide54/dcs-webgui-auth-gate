@@ -2105,3 +2105,15 @@ unpacked it reads the archive's list and refuses a link, an encrypted
 file, an empty archive, or a path that leaves its folder. The same list gives the
 unpacked size for the disk check.<br>After unpacking, the agent checks
 again for links, because the list is only what the archive claims.
+
+## Why does the agent stage an install and keep one job at a time?
+
+An archive can be gigabytes, and the user must see and confirm what it
+holds before it touches the library.<br>So every part is unpacked into a
+staging folder beside the library, on the same drive, which makes the last
+step a rename and not a copy. Only the confirmed commit puts files into a
+library version, and a failed commit removes the half made version.<br>Staging that a
+crash left behind is deleted when the agent starts, since the archives are
+gone by then and the user starts again.<br>Only one job runs at a time,
+because the space check counts the whole drive and two installs would both
+pass it and then fill the disk together.

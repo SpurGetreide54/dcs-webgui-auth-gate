@@ -126,9 +126,10 @@ function destinationFor(kind, folderName) {
 function validateDestination(destination) {
   if (typeof destination !== "string" || destination.trim() === "") return "A destination is needed.";
   const parts = destination.split("/");
+  // the guess leaves a placeholder where it cannot know, such as a livery's unit
+  if (parts.some((p) => p.startsWith("<"))) return "The destination still has a placeholder, such as the livery's unit.";
   if (!parts.every(isSafeSegment)) return "The destination holds a part that is not a plain folder name.";
   if (FORBIDDEN_ROOTS.includes(parts[0].toLowerCase())) return `A mod may not be placed in ${parts[0]}.`;
-  if (parts.some((p) => p.startsWith("<"))) return "The destination still has a placeholder, such as the livery's unit.";
   return null;
 }
 
