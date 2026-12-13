@@ -1,0 +1,250 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const path = require("node:path");
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+
+// the real agent runs in this process on a temp saved games folder, the gate talks to it
+const tag = crypto.randomBytes(6).toString("hex");
+const savedGames = fs.mkdtempSync(path.join(os.tmpdir(), `mods-gate-sg-${tag}-`));
+const AGENT_TOKEN = "mods-gate-agent-token";
+process.env.AGENT_PORT = "0";
+process.env.MISSION_AGENT_TOKEN = AGENT_TOKEN;
+process.env.DCS_SAVED_GAMES_ROOT = savedGames;
+process.env.AGENT_LOG_FILE = path.join(os.tmpdir(), `mods-gate-agent-${tag}.log`);
+const sqlitePath = path.join(os.tmpdir(), `auth-gate-test-mods-${tag}.sqlite`);
+const logPath = path.join(os.tmpdir(), `auth-gate-test-mods-log-${tag}.log`);
+// the agent loads the state paths too, so they are set before it is required
+process.env.SQLITE_PATH = sqlitePath;
+process.env.AUTH_GATE_LOG_PATH = logPath;
+process.env.ACTIVE_SLOT_PATH = path.join(os.tmpdir(), `auth-gate-test-mods-slot-${tag}`);
+process.env.COOKIE_SECURE = "false";
+
+let agentServer, gateServer, base, db, auth, serversDb, modsDb;
+
+// makes an admin with a session and returns its cookie and id
+function makeAdmin(username, { library = false, site = false } = {}) {
+  const id = db
+    .prepare("INSERT INTO admins (username, password_hash, can_manage_accounts, can_manage_mod_library) VALUES (?, 'x', ?, ?)")
+    .run(username, site ? 1 : 0, library ? 1 : 0).lastInsertRowid;
+  return { id, cookie: `dcs_session=${auth.createSession(id)}` };
+}
+
+const get = (url, cookie) => fetch(`${base}${url}`, { headers: { Cookie: cookie }, redirect: "manual" });
+
+// posts a form and returns the status and the page after the redirect, flash included
+async function postForm(url, fields, cookie) {
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) for (const v of [].concat(value)) body.append(key, v);
+  const res = await fetch(`${base}${url}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie },
+    body,
+    redirect: "manual",
+  });
+  if (res.status !== 302) return { res, text: await res.text() };
+  const flashCookie = (res.headers.get("set-cookie") || "").split(";")[0];
+  const follow = await fetch(new URL(res.headers.get("location"), base), { headers: { Cookie: [cookie, flashCookie].filter(Boolean).join("; ") } });
+  return { res, text: await follow.text() };
+}
+
+// puts files into one library version
+function addVersion(modId, version, files) {
+  const dir = path.join(savedGames, "_mod-library", modId, "versions", version);
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content);
+  }
+}
+
+const serverId = (slug) => serversDb.getServerBySlug(slug).id;
+const linkPath = (instance, ...parts) => path.join(savedGames, instance, ...parts);
+
+test.before(async () => {
+  const agentApp = require("../src/agent");
+  agentServer = agentApp.listen(0, "127.0.0.1");
+  await new Promise((resolve) => agentServer.on("listening", resolve));
+
+  process.env.MISSION_AGENT_URL = `http://127.0.0.1:${agentServer.address().port}`;
+  const app = require("../src/server");
+  db = require("../src/db");
+  auth = require("../src/auth");
+  serversDb = require("../src/servers");
+  modsDb = require("../src/modsDb");
+  gateServer = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => gateServer.on("listening", resolve));
+  base = `http://127.0.0.1:${gateServer.address().port}`;
+
+  for (const [slug, name, instance] of [["one", "Server One", "Inst_One"], ["two", "Server Two", "Inst_Two"]]) {
+    db.prepare("INSERT INTO servers (slug, name, instance_name) VALUES (?, ?, ?)").run(slug, name, instance);
+    fs.mkdirSync(path.join(savedGames, instance, "Config"), { recursive: true });
+  }
+});
+
+test.after(async () => {
+  await new Promise((resolve) => gateServer.close(resolve));
+  await new Promise((resolve) => agentServer.close(resolve));
+  db.close();
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(sqlitePath + suffix, { force: true });
+  fs.rmSync(savedGames, { recursive: true, force: true });
+  for (const file of [logPath, process.env.AGENT_LOG_FILE]) fs.rmSync(file, { force: true });
+});
+
+test("the library page needs the library permission, a site admin does not get it by default", async () => {
+  const plain = makeAdmin("lib-plain");
+  const site = makeAdmin("lib-site", { site: true });
+  const lib = makeAdmin("lib-lib", { library: true });
+  assert.equal((await get("/admin/mods", plain.cookie)).status, 403);
+  assert.equal((await get("/admin/mods", site.cookie)).status, 403);
+  assert.equal((await get("/admin/mods", lib.cookie)).status, 200);
+  assert.doesNotMatch(await (await get("/", plain.cookie)).text(), /Mod library/);
+  assert.match(await (await get("/", lib.cookie)).text(), /href="\/admin\/mods"/);
+});
+
+test("a server's mods page needs the mods permission on that server", async () => {
+  const noPerm = makeAdmin("mods-none");
+  const other = makeAdmin("mods-other");
+  const holder = makeAdmin("mods-holder");
+  serversDb.setPermission(noPerm.id, serverId("one"), "access", true);
+  serversDb.setPermission(other.id, serverId("two"), "mods", true);
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  assert.equal((await get("/s/one/mods", noPerm.cookie)).status, 403);
+  assert.equal((await get("/s/one/mods", other.cookie)).status, 403);
+  assert.equal((await get("/s/one/mods", holder.cookie)).status, 200);
+  // the post routes are guarded the same way
+  const res = await fetch(`${base}/s/one/mods/enable`, { method: "POST", headers: { Cookie: other.cookie, "Content-Type": "application/x-www-form-urlencoded" }, body: "mod_id=x&version=1", redirect: "manual" });
+  assert.equal(res.status, 403);
+  // the dashboard shows the Mods link to the holder only
+  assert.match(await (await get("/", holder.cookie)).text(), /href="\/s\/one\/mods"/);
+  assert.doesNotMatch(await (await get("/", noPerm.cookie)).text(), /\/s\/one\/mods/);
+});
+
+test("a mod can only be switched on after the library admin assigned it", async () => {
+  const lib = makeAdmin("flow-lib", { library: true });
+  const holder = makeAdmin("flow-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  addVersion("flowmod", "1", { "Mods/tech/Flow/a.lua": "one" });
+  addVersion("flowmod", "2", { "Mods/tech/Flow/a.lua": "two" });
+
+  // not assigned: refused, nothing linked
+  let out = await postForm("/s/one/mods/enable", { mod_id: "flowmod", version: "1" }, holder.cookie);
+  assert.match(out.text, /not assigned to this server/);
+  assert.equal(fs.existsSync(linkPath("Inst_One", "Mods")), false);
+
+  // the library admin assigns it to server one
+  out = await postForm("/admin/mods/flowmod/assign", { server: String(serverId("one")) }, lib.cookie);
+  assert.match(out.text, /Servers saved/);
+  assert.deepEqual(modsDb.getAssignedModIds(serverId("one")), ["flowmod"]);
+  assert.match(await (await get("/s/one/mods", holder.cookie)).text(), /Flow|flowmod/);
+  // another server still does not see it
+  assert.equal(modsDb.getAssignedModIds(serverId("two")).length, 0);
+
+  out = await postForm("/s/one/mods/enable", { mod_id: "flowmod", version: "1" }, holder.cookie);
+  assert.match(out.text, /flowmod is on, version 1/);
+  assert.equal(fs.lstatSync(linkPath("Inst_One", "Mods", "tech", "Flow")).isSymbolicLink(), true);
+  assert.match(out.text, /On, version 1/);
+
+  // another version
+  out = await postForm("/s/one/mods/enable", { mod_id: "flowmod", version: "2" }, holder.cookie);
+  assert.match(out.text, /version 2/);
+  assert.equal(fs.readFileSync(linkPath("Inst_One", "Mods", "tech", "Flow", "a.lua"), "utf8"), "two");
+
+  // the library page shows where it is on and refuses deleting a version in use
+  const libPage = await (await get("/admin/mods", lib.cookie)).text();
+  assert.match(libPage, /Server One/);
+  out = await postForm("/admin/mods/flowmod/versions/2/delete", {}, lib.cookie);
+  assert.match(out.text, /Switch it off there first/);
+
+  // switch off
+  out = await postForm("/s/one/mods/disable", { mod_id: "flowmod" }, holder.cookie);
+  assert.match(out.text, /flowmod is off/);
+  assert.equal(fs.existsSync(linkPath("Inst_One", "Mods")), false);
+});
+
+test("a library admin taking a server off the list switches the mod off there", async () => {
+  const lib = makeAdmin("unassign-lib", { library: true });
+  const holder = makeAdmin("unassign-holder");
+  serversDb.setPermission(holder.id, serverId("two"), "mods", true);
+  addVersion("dropmod", "1", { "Mods/tech/Drop/a.lua": "a" });
+  await postForm("/admin/mods/dropmod/assign", { server: String(serverId("two")) }, lib.cookie);
+  await postForm("/s/two/mods/enable", { mod_id: "dropmod", version: "1" }, holder.cookie);
+  assert.equal(fs.existsSync(linkPath("Inst_Two", "Mods", "tech", "Drop")), true);
+  const out = await postForm("/admin/mods/dropmod/assign", {}, lib.cookie);
+  assert.match(out.text, /Servers saved/);
+  assert.equal(fs.existsSync(linkPath("Inst_Two", "Mods")), false);
+  assert.equal(modsDb.getAssignedModIds(serverId("two")).length, 0);
+});
+
+test("remove switches a mod off and unassigns it", async () => {
+  const lib = makeAdmin("remove-lib", { library: true });
+  const holder = makeAdmin("remove-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  addVersion("rmmod", "1", { "Mods/tech/Rm/a.lua": "a" });
+  await postForm("/admin/mods/rmmod/assign", { server: String(serverId("one")) }, lib.cookie);
+  await postForm("/s/one/mods/enable", { mod_id: "rmmod", version: "1" }, holder.cookie);
+  const out = await postForm("/s/one/mods/remove", { mod_id: "rmmod" }, holder.cookie);
+  assert.match(out.text, /rmmod was removed/);
+  assert.equal(fs.existsSync(linkPath("Inst_One", "Mods", "tech", "Rm")), false);
+  assert.equal(modsDb.getAssignedModIds(serverId("one")).includes("rmmod"), false);
+});
+
+test("a folder installed by hand is moved into the library and assigned to the server", async () => {
+  const holder = makeAdmin("adopt-holder");
+  serversDb.setPermission(holder.id, serverId("two"), "mods", true);
+  fs.mkdirSync(linkPath("Inst_Two", "Mods", "tech", "Hand Made"), { recursive: true });
+  fs.writeFileSync(linkPath("Inst_Two", "Mods", "tech", "Hand Made", "x.lua"), "x");
+  const page = await (await get("/s/two/mods", holder.cookie)).text();
+  assert.match(page, /Installed by hand/);
+  assert.match(page, /Mods\/tech\/Hand Made/);
+  const out = await postForm("/s/two/mods/adopt", { rel: "Mods/tech/Hand Made", mod_id: "Hand_Made" }, holder.cookie);
+  assert.match(out.text, /in the library as Hand_Made/);
+  assert.deepEqual(modsDb.getAssignedModIds(serverId("two")), ["Hand_Made"]);
+  assert.equal(fs.lstatSync(linkPath("Inst_Two", "Mods", "tech", "Hand Made")).isSymbolicLink(), true);
+  assert.match(out.text, /On, version 1/);
+});
+
+test("a bad id or path in a form is refused before the agent is asked", async () => {
+  const holder = makeAdmin("bad-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  let out = await postForm("/s/one/mods/adopt", { rel: "Config/a/b", mod_id: "../x" }, holder.cookie);
+  assert.match(out.text, /not valid/);
+  out = await postForm("/s/one/mods/adopt", { rel: "Config/a/b", mod_id: "" }, holder.cookie);
+  assert.match(out.text, /A hand-installed mod is a folder like/);
+  out = await postForm("/s/one/mods/disable", { mod_id: "a/b" }, holder.cookie);
+  assert.match(out.text, /not a valid mod/);
+  const lib = makeAdmin("bad-lib", { library: true });
+  assert.equal((await postForm("/admin/mods/..%2Fx/assign", {}, lib.cookie)).res.status, 400);
+});
+
+test("deleting a whole mod from the library drops its assignments", async () => {
+  const lib = makeAdmin("del-lib", { library: true });
+  addVersion("gonemod", "1", { "Mods/tech/Gone/a.lua": "a" });
+  await postForm("/admin/mods/gonemod/assign", { server: String(serverId("one")) }, lib.cookie);
+  assert.deepEqual(modsDb.getAssignedModIds(serverId("one")).includes("gonemod"), true);
+  const out = await postForm("/admin/mods/gonemod/delete", {}, lib.cookie);
+  assert.match(out.text, /Mod deleted/);
+  assert.equal(modsDb.getAssignedModIds(serverId("one")).includes("gonemod"), false);
+  assert.equal(fs.existsSync(path.join(savedGames, "_mod-library", "gonemod")), false);
+});
+
+test("an agent that cannot be reached shows a problem, not a crash", async () => {
+  const lib = makeAdmin("down-lib", { library: true });
+  const holder = makeAdmin("down-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  const url = process.env.MISSION_AGENT_URL;
+  process.env.MISSION_AGENT_URL = "http://127.0.0.1:9";
+  try {
+    assert.match(await (await get("/admin/mods", lib.cookie)).text(), /cannot be reached/);
+    assert.match(await (await get("/s/one/mods", holder.cookie)).text(), /cannot be reached/);
+  } finally {
+    process.env.MISSION_AGENT_URL = url;
+  }
+});
+
+test("the library name cannot be used as a server's instance name", async () => {
+  const site = makeAdmin("reserved-site", { site: true });
+  const out = await postForm("/admin/servers", { slug: "lib", name: "Lib", instance_name: "_Mod-Library" }, site.cookie);
+  assert.match(out.text, /kept for the mod library/);
+  assert.equal(serversDb.getServerBySlug("lib"), undefined);
+});

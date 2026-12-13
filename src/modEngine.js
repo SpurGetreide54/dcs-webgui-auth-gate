@@ -596,6 +596,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
 
 module.exports = {
   LIBRARY_DIR_NAME,
+  idFromFolderName,
   LINK_ROOTS,
   ID_RE,
   createModEngine,

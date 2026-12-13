@@ -25,6 +25,7 @@ const appLog = require("./appLog");
 const flash = require("./flash");
 const restart = require("./restart");
 const serverStatus = require("./serverStatus");
+const modsRoutes = require("./modsRoutes");
 const stateDir = require("./stateDir");
 const { INSTANCE_NAME_RE, RESERVED_INSTANCE_NAME, isReservedInstanceName, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { COOKIE_SECURE } = flash;
@@ -1289,6 +1290,10 @@ app.post("/s/:slug/restart/cancel", requireServerAccess({ permission: "restart" 
   }
   res.redirect(restartUrl);
 }));
+
+// section: the mod library and the mods of each server
+
+modsRoutes.register(app, { requireServerAccess });
 
 // section: the real dcs webgui itself, reverse-proxied and rewritten
 // see docs/Why.md#why-does-the-auth-gate-rewrite-fetch-instead-of-a-plain-reverse-proxy

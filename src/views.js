@@ -76,6 +76,7 @@ function sidebarNav(admin, active) {
       ? navItem("accounts", "/admin/accounts", "icon-manage-accounts.svg", "Manage accounts")
       : navItem("accounts", "/admin/accounts", "icon-user.svg", "My account")
   );
+  if (admin.can_manage_mod_library) items.push(navItem("mods", "/admin/mods", "icon-mods.svg", "Mod library"));
   if (admin.can_manage_accounts) {
     items.push(navItem("servers", "/admin/servers", "icon-server.svg", "Manage servers"));
     items.push(navItem("logs", "/admin/logs#latest", "icon-logs.svg", "View logs"));
@@ -187,6 +188,7 @@ function dashboardPage({ admin, servers }) {
         <strong>${escapeHtml(s.name)}</strong>
         <a href="/s/${slug}/">Open control panel</a>
         ${hasMissions ? `<a class="server-link-gap" href="/s/${slug}/missions">Missions</a>` : ""}
+        ${s.can_manage_mods ? `<a href="/s/${slug}/mods">Mods</a>` : ""}
         ${s.can_restart ? `<a href="/s/${slug}/restart">Restart</a>` : ""}
         <span class="server-spacer"></span>
         <span class="player-count" data-status-players title="Players, without the server itself">—</span>
@@ -1063,6 +1065,7 @@ ${filterForm}
 // expose every page-render function and the shared escaper to callers
 module.exports = {
   escapeHtml,
+  layout,
   loginPage,
   setupPage,
   dashboardPage,
