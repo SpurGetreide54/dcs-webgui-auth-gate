@@ -1502,6 +1502,35 @@ one of them is a secret.
 Same shape as `scripts/linux/install.sh`, which takes its defaults from
 the deployed `.env`.
 
+## Why does the agent run the restart countdown itself?
+
+The countdown lives in the agent on the DCS host, not in the auth gate.<br>
+The control port of a server answers on 127.0.0.1 only, so only the agent
+can send the chat warnings, and only the agent can find and stop the
+process.<br>If the gate ran the clock, a gate restart (a self-update, a
+rollback) in the middle of a countdown would lose it after the players
+were already warned.
+
+The countdown is kept in the agent's memory only. If the agent restarts
+during a countdown, the countdown is gone and nothing is stopped. The
+players got a warning and no restart, which is the safe side of the two
+possible mistakes.
+
+The process is found by its `-w <instance_name>` argument, which equals
+`servers.instance_name`, and looked up again at zero, not trusted from
+the start of the countdown. A server started without `-w` cannot be told
+apart from another one, so a restart is refused for it, and so is a
+request where two processes carry the same name.<br>The process is
+ended at once, the way you would end it by hand. A scheduled task per
+instance on the host starts it again, the agent does not start servers.
+
+A restart needs a `webgui_port` for the instance, because the warnings
+go through it. Without one the request is refused instead of stopping a
+server with players on it and no warning.<br>A chat line that fails
+(the control port is busy or down) is logged and the countdown goes on:
+the admin asked for a restart, and a dead control port is often the very
+reason for it.
+
 ## Why are both NSSM checksums pinned instead of fetched fresh?
 
 Both were verified once against the real nssm.cc download and pinned

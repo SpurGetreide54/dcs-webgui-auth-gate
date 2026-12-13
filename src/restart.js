@@ -1,0 +1,296 @@
+// restarts one dcs server instance after a countdown, warning the
+// players in chat on the way, runs inside the windows mission agent
+// see docs/Why.md#why-does-the-agent-run-the-restart-countdown-itself
+
+const { execFile } = require("node:child_process");
+const crypto = require("node:crypto");
+
+// section: constants
+
+// the seconds before the restart at which a warning goes out, those
+// that are not shorter than the delay are skipped
+const WARNING_MARKS_SECONDS = [900, 600, 300, 240, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1];
+const MAX_DELAY_MINUTES = 240;
+const MAX_TEXT_LENGTH = 200;
+// the web key a dcs server accepts from a local client
+const LOCAL_WEB_KEY = "DigitalCombatSimulator.com";
+const DCS_SERVER_EXE = "DCS_server.exe";
+
+// section: finding the server process
+
+// splits a windows command line into its arguments, double quotes group
+function parseCommandLine(text) {
+  const args = [];
+  let current = "";
+  let inQuotes = false;
+  let started = false;
+  for (const char of String(text || "")) {
+    // case: a quote starts or ends a quoted part, and is not kept
+    if (char === '"') {
+      inQuotes = !inQuotes;
+      started = true;
+      continue;
+    }
+    // case: a space outside quotes ends the argument
+    if (char === " " && !inQuotes) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+      continue;
+    }
+    current += char;
+    started = true;
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+// the process ids of the dcs servers started with -w <instanceName>
+// a server started without -w never matches, it cannot be told apart
+function matchInstanceProcesses(processes, instanceName) {
+  const wanted = String(instanceName).toLowerCase();
+  const pids = [];
+  for (const proc of processes) {
+    const args = parseCommandLine(proc.commandLine);
+    const at = args.findIndex((arg) => arg.toLowerCase() === "-w");
+    if (at === -1 || at + 1 >= args.length) continue;
+    if (args[at + 1].toLowerCase() === wanted) pids.push(proc.pid);
+  }
+  return pids;
+}
+
+// turns the json that powershell printed into [{ pid, commandLine }]
+// powershell prints nothing for no match and a bare object for one match
+function parseProcessList(stdout) {
+  const text = String(stdout || "").trim();
+  if (!text) return [];
+  const parsed = JSON.parse(text);
+  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  return rows
+    .filter((row) => row && Number.isInteger(row.ProcessId))
+    .map((row) => ({ pid: row.ProcessId, commandLine: row.CommandLine || "" }));
+}
+
+// lists every running dcs server process with its command line
+function listDcsServerProcesses() {
+  // the script goes in as an encoded command, so no quoting can break it
+  const script =
+    `Get-CimInstance -ClassName Win32_Process -Filter "Name='${DCS_SERVER_EXE}'" | ` +
+    "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return new Promise((resolve, reject) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+      { windowsHide: true, timeout: 20000, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout) => {
+        // case: powershell is missing or failed, the caller reports it
+        if (err) return reject(new Error(`could not list the dcs server processes: ${err.message}`));
+        try {
+          resolve(parseProcessList(stdout));
+        } catch (parseErr) {
+          reject(new Error(`could not read the process list: ${parseErr.message}`));
+        }
+      }
+    );
+  });
+}
+
+// stops one process at once, on windows this ends it without a warning
+function killProcess(pid) {
+  process.kill(pid, "SIGKILL");
+}
+
+// section: chat to the players
+
+// the plain words for a number of seconds, for the {time} in a text
+function formatDuration(totalSeconds) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const part = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  const parts = [];
+  if (hours) parts.push(part(hours, "hour"));
+  if (minutes) parts.push(part(minutes, "minute"));
+  if (seconds) parts.push(part(seconds, "second"));
+  return parts.join(" ") || "0 seconds";
+}
+
+// sends one chat line to everyone on a server through its webgui
+// control port, the same request the webgui's own chat box makes
+async function sendChat({ port, text, webKey = LOCAL_WEB_KEY, timeoutMs = 5000 }) {
+  const key = crypto.createHash("sha256").update(webKey, "utf8").digest();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv("aes-256-cbc", key, iv);
+  const plain = JSON.stringify({ uri: "sendChat", msg: text, all: true });
+  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const res = await fetch(`http://127.0.0.1:${port}/encryptedRequest`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ct: encrypted.toString("base64"), iv: iv.toString("base64") }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`the control port answered ${res.status}`);
+}
+
+// the warnings of a countdown: seconds after the start, and seconds left
+// one at the start, then every mark shorter than the delay
+function buildSchedule(delaySeconds) {
+  const schedule = [];
+  if (delaySeconds > 0) schedule.push({ atSecond: 0, remaining: delaySeconds });
+  for (const mark of WARNING_MARKS_SECONDS) {
+    if (mark < delaySeconds) schedule.push({ atSecond: delaySeconds - mark, remaining: mark });
+  }
+  return schedule;
+}
+
+// section: the countdown
+
+// one place holding every running or finished countdown, per instance
+// secondMs and killGraceMs are overridden by tests, deps are injected
+function createRestartManager({
+  listProcesses = listDcsServerProcesses,
+  kill = killProcess,
+  chat = sendChat,
+  secondMs = 1000,
+  killGraceMs = 3000,
+} = {}) {
+  const jobs = new Map();
+
+  // what the gate may see of a job, without the timers
+  function describe(job) {
+    if (!job) return { state: "idle" };
+    const secondsLeft = job.state === "counting" ? Math.max(0, Math.ceil((job.endsAt - Date.now()) / secondMs)) : 0;
+    return {
+      state: job.state,
+      delaySeconds: job.delaySeconds,
+      startedAt: job.startedAt,
+      endsAt: job.endsAt,
+      secondsLeft,
+      requestedBy: job.requestedBy,
+      result: job.result,
+    };
+  }
+
+  // sends one line, a failed line is logged and never stops the countdown
+  async function say(job, template, remaining) {
+    const text = template.replace(/\{time\}/g, formatDuration(remaining));
+    try {
+      await chat({ port: job.port, text });
+    } catch (err) {
+      console.warn(`restart ${job.instanceName}: chat line failed: ${err.message}`);
+    }
+  }
+
+  // runs at zero: last line, a short pause, a fresh lookup, then the kill
+  async function finish(job) {
+    job.state = "restarting";
+    await say(job, job.texts.now, 0);
+    await new Promise((resolve) => setTimeout(resolve, killGraceMs));
+    try {
+      const pids = matchInstanceProcesses(await listProcesses(), job.instanceName);
+      // case: the server is gone or started without -w by now
+      if (pids.length === 0) {
+        job.state = "failed";
+        job.result = "No running server was found at the end of the countdown, nothing was stopped.";
+      // case: more than one match, never stop a process that may be another server
+      } else if (pids.length > 1) {
+        job.state = "failed";
+        job.result = `${pids.length} processes match this server, nothing was stopped.`;
+      // case: exactly one match, stop it, the scheduled task starts it again
+      } else {
+        kill(pids[0]);
+        job.state = "restarted";
+        job.result = `Stopped process ${pids[0]}. The scheduled task starts the server again.`;
+      }
+    } catch (err) {
+      job.state = "failed";
+      job.result = `The server was not stopped: ${err.message}`;
+    }
+    console.log(`restart ${job.instanceName}: ${job.state}, ${job.result}`);
+  }
+
+  // checks the request, looks the process up and starts the countdown
+  async function start({ instanceName, port, delayMinutes, texts, requestedBy }) {
+    // case: a countdown for this server is already running
+    const existing = jobs.get(instanceName);
+    if (existing && (existing.state === "counting" || existing.state === "restarting")) {
+      return { ok: false, code: "busy", error: "A restart is already in progress for this server." };
+    }
+    let pids;
+    try {
+      pids = matchInstanceProcesses(await listProcesses(), instanceName);
+    } catch (err) {
+      // case: the process list could not be read at all
+      return { ok: false, code: "lookup-failed", error: err.message };
+    }
+    // case: nothing to stop, most likely a server started without -w
+    if (pids.length === 0) {
+      return {
+        ok: false,
+        code: "no-process",
+        error: `No running ${DCS_SERVER_EXE} was found that was started with -w ${instanceName}.`,
+      };
+    }
+    // case: ambiguous, two servers claim the same name
+    if (pids.length > 1) {
+      return { ok: false, code: "ambiguous", error: `${pids.length} running servers were started with -w ${instanceName}.` };
+    }
+
+    const delaySeconds = delayMinutes * 60;
+    const now = Date.now();
+    const job = {
+      instanceName,
+      port,
+      texts,
+      requestedBy,
+      delaySeconds,
+      startedAt: now,
+      endsAt: now + delaySeconds * secondMs,
+      state: "counting",
+      result: "",
+      timers: [],
+    };
+    jobs.set(instanceName, job);
+    console.log(`restart ${instanceName}: requested by ${requestedBy}, in ${delayMinutes} minute(s)`);
+
+    for (const step of buildSchedule(delaySeconds)) {
+      job.timers.push(setTimeout(() => say(job, texts.warn, step.remaining), step.atSecond * secondMs));
+    }
+    job.timers.push(setTimeout(() => finish(job), delaySeconds * secondMs));
+    return { ok: true, status: describe(job) };
+  }
+
+  // stops a countdown that has not reached zero yet
+  async function cancel(instanceName, requestedBy) {
+    const job = jobs.get(instanceName);
+    // case: nothing is counting down
+    if (!job || job.state !== "counting") {
+      return { ok: false, code: job && job.state === "restarting" ? "too-late" : "idle", error: "There is no countdown to cancel." };
+    }
+    for (const timer of job.timers) clearTimeout(timer);
+    job.timers = [];
+    job.state = "cancelled";
+    job.result = `Cancelled by ${requestedBy}.`;
+    console.log(`restart ${instanceName}: cancelled by ${requestedBy}`);
+    // players were only warned when there was a delay
+    if (job.delaySeconds > 0) await say(job, job.texts.cancelled, 0);
+    return { ok: true, status: describe(job) };
+  }
+
+  return { start, cancel, status: (instanceName) => describe(jobs.get(instanceName)) };
+}
+
+module.exports = {
+  WARNING_MARKS_SECONDS,
+  MAX_DELAY_MINUTES,
+  MAX_TEXT_LENGTH,
+  parseCommandLine,
+  matchInstanceProcesses,
+  parseProcessList,
+  listDcsServerProcesses,
+  formatDuration,
+  sendChat,
+  buildSchedule,
+  createRestartManager,
+};
