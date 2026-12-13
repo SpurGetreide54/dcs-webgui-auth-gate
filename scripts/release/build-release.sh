@@ -140,4 +140,14 @@ cat <<EOF
    - agent/install-$PKG_VERSION.ps1
    - signed_updates.json
 $UPGRADE_ASSET
+3. Never tick "pre-release" on it: installs from before channels skip those.
+
+###### Still manual: point the alpha channel at it ######
+A new version always starts on alpha. The tag must equal the version, since a
+gate fetches the release under that tag. Once the release is published:
+   node scripts/release/sign-channels.js --key $KEY_PATH --set alpha=$PKG_VERSION
+Then upload local-only/channels/channels.json as the asset of the GitHub Release
+tagged "channels" (create it the first time, replace the asset afterwards).
+A later move to beta or stable is one more run of the same script, no rebuild:
+   node scripts/release/sign-channels.js --key $KEY_PATH --promote <version> --to beta
 EOF
