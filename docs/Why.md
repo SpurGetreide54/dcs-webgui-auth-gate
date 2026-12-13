@@ -840,6 +840,25 @@ fallback -- every instance gets an explicit port via
 `/admin/servers/webgui-ports` -- so `requireWebguiPort` now 502s
 instead of guessing.
 
+## Why does the agent wait for its bind address instead of exiting?
+
+With `-AgentBindAddress` set, the agent binds one address.<br>On a
+host whose interface comes up late after a boot (a Hyper-V virtual
+switch, for example), that address does not exist yet, and `listen`
+fails with `EADDRNOTAVAIL`.<br>Exiting makes NSSM restart the agent
+after its 5 second delay, and an exit within about 1.5 seconds also
+trips NSSM's throttle, which lengthens the restarts.
+
+The agent therefore tries `listen` again every 5 seconds while the
+error is `EADDRNOTAVAIL`, and logs it once at the start and then once a
+minute.<br>A service dependency in `install.ps1` cannot do this:
+Windows has no dependency that means "this IP address exists", only
+ones on whole services such as the network stack.
+
+Only `EADDRNOTAVAIL` is waited on.<br>`EADDRINUSE` and `EACCES` are
+configuration errors that waiting does not fix, and a crash with a log
+line is more visible than a running service that never answers.
+
 ## Why does the agent use a "current" junction instead of NSSM's own config?
 
 `"current"` is a directory junction NSSM's `ExecStart` always targets
