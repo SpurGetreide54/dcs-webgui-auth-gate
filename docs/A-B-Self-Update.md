@@ -30,6 +30,37 @@ active-slot pointer is a flat file, not a database row.<br>See
 `src/updateCheck.js`'s own top comment for the full design, including
 the Ed25519 signature check.
 
+## Update channels
+
+Every release starts on the alpha channel. A version moves to beta, and
+later to stable, only when its maintainer decides it is ready. Not
+every version goes further.
+
+| Channel | Offers |
+|---|---|
+| alpha | Every release, newest first. |
+| beta | Releases promoted to beta or stable. |
+| stable | Releases promoted to stable. |
+
+A site admin picks the channel on `/admin/update`. The default,
+Automatic, follows the most mature channel that has a release, so it
+leaves alpha the day the first beta exists. Pick Alpha to keep
+following every release.
+
+A release is promoted by a signed record, `channels.json`, published
+under the GitHub release tag `channels`. The release itself is not
+rebuilt, so what ran on alpha is what reaches beta, and its version
+stays as built: a gate on the beta channel can show `1.7.1-alpha`.<br>See
+[Why.md](Why.md#why-do-update-channels-use-a-signed-record-instead-of-the-version-suffix).
+
+Switching to a more mature channel never installs an older version.
+The gate stays where it is until the channel offers something newer.
+The agent has no channel of its own. It receives the build that the
+auth-gate installs.
+
+Installs from before channels existed ignore the record and follow
+every release, like alpha.
+
 ## Prerequisites
 
 New deployments need this setup once, on each side, before
