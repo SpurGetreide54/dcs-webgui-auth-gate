@@ -18,6 +18,8 @@ const { ZipArchive } = require("archiver");
 const { isVersionGreater } = require("./versionCompare");
 const { INSTANCE_NAME_RE, isReservedInstanceName, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { createModEngine } = require("./modEngine");
+const { createInstallManager } = require("./modInstall");
+const { hasArchiveExtension } = require("./sevenZip");
 const { otherSlot } = require("./activeSlot");
 const { readTailEntries } = require("./logTail");
 const restart = require("./restart");
@@ -581,6 +583,114 @@ app.post("/admin/mods/server/:instanceName/adopt", checkToken, requireInstanceDi
   sendModResult(res, result);
 }));
 
+// section: installing a mod from archives
+
+// one install manager for the whole agent, tests swap it through app.locals
+app.locals.installManager = createInstallManager({ savedGamesRoot: SAVED_GAMES_ROOT });
+
+// the largest archive taken in, and the largest piece of one upload request
+const MAX_ARCHIVE_BYTES = Number(process.env.MAX_MOD_ARCHIVE_BYTES || 2 * 1024 * 1024 * 1024);
+const MAX_CHUNK_BYTES = 64 * 1024 * 1024;
+
+// the http status for an install answer that failed
+const INSTALL_ERROR_STATUS = { "no-job": 404, "bad-id": 400, "bad-choice": 400, "bad-plan": 400, empty: 400, "too-many": 409, failed: 500 };
+
+// sends an install answer, a failure with its code and the matching status
+function sendInstallResult(res, result) {
+  if (result.ok) return res.json(result);
+  res.status(INSTALL_ERROR_STATUS[result.code] || 409).json({ error: result.error, code: result.code });
+}
+
+app.get("/admin/mods/install", checkToken, (req, res) => {
+  res.json(req.app.locals.installManager.status());
+});
+
+app.post("/admin/mods/install", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const result = await req.app.locals.installManager.start({ requestedBy: cleanRequestedBy(req.body?.requestedBy) });
+  sendInstallResult(res, result);
+}));
+
+// takes one piece of an upload in order, the piece starts where the file ends
+// a piece that starts elsewhere is refused with the size, so the sender can resume
+app.put("/admin/mods/install/incoming/:fileName", checkToken, asyncHandler(async (req, res) => {
+  const manager = req.app.locals.installManager;
+  const fileName = req.params.fileName;
+  const offset = Number(req.query.offset);
+  const total = Number(req.query.total);
+  if (manager.status().state !== "waiting" && manager.status().state !== "review") {
+    return res.status(409).json({ error: "There is no install open to take an archive.", code: "no-job" });
+  }
+  if (!hasArchiveExtension(fileName) || !isSafeFileName(fileName)) return res.status(400).json({ error: "Only zip, 7z and rar archives are accepted.", code: "bad-name" });
+  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(total) || total <= 0) return res.status(400).json({ error: "offset and total must be whole numbers.", code: "bad-range" });
+  if (total > MAX_ARCHIVE_BYTES) return res.status(413).json({ error: `An archive may be at most ${MAX_ARCHIVE_BYTES} bytes.`, code: "too-big" });
+  const target = manager.incomingPath(fileName);
+  // the first piece checks the disk before anything is written
+  if (offset === 0) {
+    await fs.rm(target, { force: true });
+    const space = await manager.checkSpace(total);
+    if (!space.ok) return res.status(507).json({ error: space.error, code: "no-space" });
+  }
+  const have = await fs.stat(target).then((s) => s.size, () => 0);
+  if (have !== offset) return res.status(409).json({ error: "The piece does not start where the file ends.", code: "bad-offset", size: have });
+
+  let received = 0;
+  const out = fsSync.createWriteStream(target, { flags: "a" });
+  const failed = await new Promise((resolve) => {
+    req.on("data", (chunk) => {
+      received += chunk.length;
+      // case: more than the piece limit or than the announced total, stop and cut back
+      if (received > MAX_CHUNK_BYTES || offset + received > total) {
+        req.unpipe(out);
+        out.end();
+        resolve("too-much");
+      }
+    });
+    req.on("error", () => resolve("aborted"));
+    req.on("aborted", () => resolve("aborted"));
+    out.on("error", () => resolve("write"));
+    out.on("finish", () => resolve(null));
+    req.pipe(out);
+  });
+  if (failed) {
+    await fs.truncate(target, offset).catch(() => {});
+    return res.status(failed === "too-much" ? 413 : 500).json({ error: "The piece could not be taken in.", code: failed });
+  }
+  res.json({ ok: true, size: offset + received, complete: offset + received === total });
+}));
+
+// the plain name of an archive file, no path and no odd characters
+function isSafeFileName(name) {
+  return typeof name === "string" && name.length <= 150 && !/[\\/:*?"<>|\0]/.test(name) && name !== "." && name !== "..";
+}
+
+// starts the work on an archive that lies in the incoming folder
+app.post("/admin/mods/install/part", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const fileName = req.body?.fileName;
+  if (!isSafeFileName(fileName)) return res.status(400).json({ error: "That is not a valid file name.", code: "bad-name" });
+  const incoming = req.app.locals.installManager.incomingPath(fileName);
+  if (!(await fs.stat(incoming).then((s) => s.isFile(), () => false))) return res.status(404).json({ error: "That archive did not arrive.", code: "no-file" });
+  sendInstallResult(res, req.app.locals.installManager.addPart(fileName));
+}));
+
+app.post("/admin/mods/install/update", checkToken, express.json(), asyncHandler(async (req, res) => {
+  sendInstallResult(res, req.app.locals.installManager.update({ placements: req.body?.placements }));
+}));
+
+app.post("/admin/mods/install/remove-part", checkToken, express.json(), asyncHandler(async (req, res) => {
+  sendInstallResult(res, await req.app.locals.installManager.removePart(req.body?.n));
+}));
+
+app.post("/admin/mods/install/commit", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const { modId, name, version } = req.body || {};
+  const result = await req.app.locals.installManager.commit({ modId, name, version });
+  if (result.ok) console.log(`mods: ${modId} version ${version} installed, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendInstallResult(res, result);
+}));
+
+app.post("/admin/mods/install/cancel", checkToken, express.json(), asyncHandler(async (req, res) => {
+  sendInstallResult(res, await req.app.locals.installManager.cancel());
+}));
+
 // section: restart one dcs server after a countdown
 
 // one manager for the whole agent, tests swap it through app.locals
@@ -929,6 +1039,8 @@ if (require.main === module) {
   const bindAddress = process.env.AGENT_BIND_ADDRESS || undefined;
   // waits for an address that is not up yet, see
   // docs/Why.md#why-does-the-agent-wait-for-its-bind-address-instead-of-exiting
+  // staging that a crash left behind is removed, the archives in it are gone anyway
+  app.locals.installManager.recover().catch((err) => console.error(`mods: staging cleanup failed: ${err.message}`));
   // a mod switch that a crash cut off is undone before anything else
   app.locals.modEngine
     .recover()
