@@ -2117,3 +2117,14 @@ crash left behind is deleted when the agent starts, since the archives are
 gone by then and the user starts again.<br>Only one job runs at a time,
 because the space check counts the whole drive and two installs would both
 pass it and then fill the disk together.
+
+## Why does the agent refuse private addresses and links without a size?
+
+The agent downloads a link that a user typed, from a host that sits inside
+the server's own network.<br>Without a check, a link to a private, loopback
+or link-local address would let a user make the agent ask machines the user
+cannot reach, so the agent resolves the name itself and refuses such an
+address, also after a redirect.<br>A download must announce its size, so the
+disk rule (twice the package and 10 GB free) can be applied before one byte is
+written, and the agent stops when more arrives than was announced.<br>A login
+given for one host is never sent on to another host that a redirect names.
