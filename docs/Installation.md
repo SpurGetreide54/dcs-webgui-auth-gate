@@ -55,7 +55,16 @@ maintainer concern, not a normal install step.
    ```
    Omitting either leaves the agent reachable from any source on any
    interface, with a warning at install time. Keep it off the host's
-   internet-facing side.
+   internet-facing side.<br>
+   `-AgentBindAddress` must be an IP address. The installer also warns
+   about `0.0.0.0` (every interface), a loopback address (the auth gate
+   cannot reach it), an address that is not on this host, and an address
+   outside the private ranges.
+
+   Run the installer again later and it keeps the values of the
+   installed service: a flag you leave out keeps its stored value, a flag
+   you pass wins. Pass a flag empty to drop its value, for example
+   `-AgentBindAddress ""` to bind every interface again.
 5. Read the generated token, and copy it into the auth-gate's
    `MISSION_AGENT_TOKEN`:
    ```
