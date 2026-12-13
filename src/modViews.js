@@ -72,8 +72,10 @@ function modLibraryPage({ admin, library, problem, servers, assignments, error, 
   return layout(
     "Mod library — DCS Control Panel",
     `${flashLines({ error, notice })}
-<p class="hint">${escapeHtml(CODE_WARNING)}</p>
-<form method="get" action="/admin/mods/install" class="inline-form"><button type="submit">Install a mod</button></form>
+<div class="mods-header">
+  <p class="hint">${escapeHtml(CODE_WARNING)}</p>
+  <form method="get" action="/admin/mods/install" class="inline-form"><button type="submit">Install a mod</button></form>
+</div>
 ${body}`,
     { admin, active: "mods", pageTitle: "Mod library" }
   );
