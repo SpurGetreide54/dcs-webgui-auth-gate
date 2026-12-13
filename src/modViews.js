@@ -154,12 +154,14 @@ ${
     `Mods — ${server.name}`,
     `${flashLines({ error, notice })}
 <p class="hint">${escapeHtml(CODE_WARNING)} A change applies to the files at once and reaches the running server after its next restart.</p>
-${serverStateLine(serverState)}
-${
-  canRestart
-    ? `<form method="get" action="/s/${slug}/restart" class="restart-hint"><button type="submit" class="destructive">Restart server…</button> <span class="hint">A mod change reaches the running server after a restart.</span></form>`
-    : ""
-}
+<div class="mods-header">
+  ${serverStateLine(serverState)}
+  ${
+    canRestart
+      ? `<form method="get" action="/s/${slug}/restart" class="restart-hint"><span class="hint">A mod change reaches the running server after a restart.</span><button type="submit" class="destructive">Restart server…</button></form>`
+      : ""
+  }
+</div>
 ${admin.can_manage_mod_library && !problem ? '<p class="hint">A mod that is not listed here is not assigned to this server. <a href="/admin/mods">Assign it in the mod library.</a></p>' : ""}
 ${body}`,
     { admin, active: "dashboard", pageTitle: `Mods — ${server.name}` }
