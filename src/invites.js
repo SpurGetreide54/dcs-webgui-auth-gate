@@ -14,15 +14,15 @@ function pruneExpired() {
 }
 
 // create a new invite, returning its row id and the plain token
-function createInvite({ canManageAccounts }) {
+function createInvite({ canManageAccounts, canManageModLibrary = false }) {
   // only the hash is stored, the plain token is handed back once
   const token = crypto.randomBytes(32).toString("hex");
   const info = db
     .prepare(
-      `INSERT INTO invites (token_hash, token_prefix, can_manage_accounts, expires_at)
-       VALUES (?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
+      `INSERT INTO invites (token_hash, token_prefix, can_manage_accounts, can_manage_mod_library, expires_at)
+       VALUES (?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))`
     )
-    .run(auth.hashToken(token), token.slice(0, 6), canManageAccounts ? 1 : 0, INVITE_TTL_SECONDS);
+    .run(auth.hashToken(token), token.slice(0, 6), canManageAccounts ? 1 : 0, canManageModLibrary ? 1 : 0, INVITE_TTL_SECONDS);
   return { id: info.lastInsertRowid, token };
 }
 
@@ -84,6 +84,11 @@ function setCanManageAccounts(inviteId, canManageAccounts) {
   db.prepare("UPDATE invites SET can_manage_accounts = ? WHERE id = ?").run(canManageAccounts ? 1 : 0, inviteId);
 }
 
+// flip whether accepting this invite also grants the mod library
+function setCanManageModLibrary(inviteId, canManageModLibrary) {
+  db.prepare("UPDATE invites SET can_manage_mod_library = ? WHERE id = ?").run(canManageModLibrary ? 1 : 0, inviteId);
+}
+
 // delete an invite outright, regardless of whether it's expired
 function deleteInvite(id) {
   db.prepare("DELETE FROM invites WHERE id = ?").run(id);
@@ -102,5 +107,6 @@ module.exports = {
   getValidInviteById,
   getValidInviteByToken,
   setCanManageAccounts,
+  setCanManageModLibrary,
   deleteInvite,
 };

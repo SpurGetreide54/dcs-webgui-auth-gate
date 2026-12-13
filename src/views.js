@@ -489,6 +489,7 @@ function siteAdminAccountsPage({ admin, accounts, servers, invites, error, notic
       return `<tr>
         <td>${escapeHtml(a.username)}</td>
         <td><input type="checkbox" form="${formId}" name="can_manage_accounts" ${a.can_manage_accounts ? "checked" : ""}></td>
+        <td><input type="checkbox" form="${formId}" name="can_manage_mod_library" ${a.can_manage_mod_library ? "checked" : ""}></td>
         <td>${permButton("account", a.id, servers, a.access)}</td>
         <td>
           <button type="submit" form="${formId}">Save</button>
@@ -507,6 +508,7 @@ function siteAdminAccountsPage({ admin, accounts, servers, invites, error, notic
       return `<tr class="pending-invite">
         <td><em>${escapeHtml(inv.token_prefix)}&hellip; <span class="pending-label">(pending, expires ${escapeHtml(expiresLabel)} UTC)</span></em></td>
         <td><input type="checkbox" form="${formId}" name="can_manage_accounts" ${inv.can_manage_accounts ? "checked" : ""}></td>
+        <td><input type="checkbox" form="${formId}" name="can_manage_mod_library" ${inv.can_manage_mod_library ? "checked" : ""}></td>
         <td>${permButton("invite", inv.id, servers, inv.access)}</td>
         <td>
           <button type="submit" form="${formId}">Save</button>
@@ -523,7 +525,7 @@ ${notice ? `<p>${escapeHtml(notice)}</p>` : ""}
 ${inviteLinkNotice(inviteUrl)}
 ${acctForms}${inviteForms}
 <table>
-  <thead><tr><th>Username</th><th>Site admin</th><th>Permissions</th><th></th></tr></thead>
+  <thead><tr><th>Username</th><th>Site admin</th><th>Mod library</th><th>Permissions</th><th></th></tr></thead>
   <tbody>${acctRows}${inviteRows}</tbody>
 </table>
 <h2>Add account</h2>
@@ -540,10 +542,12 @@ ${acctForms}${inviteForms}
     <label>Password <input type="password" name="password" required minlength="${MIN_PASSWORD_LENGTH}"></label>
     <p class="hint">${PASSWORD_LENGTH_HINT}</p>
     <label><input type="checkbox" name="can_manage_accounts"> Site admin (can manage accounts)</label>
+    <label><input type="checkbox" name="can_manage_mod_library"> Mod library (upload, assign and delete mods for every server)</label>
     <button type="submit">Create account</button>
   </form>
   <form method="post" action="/admin/accounts/invite" class="create-form create-form-invite">
     <label><input type="checkbox" name="can_manage_accounts"> Site admin (can manage accounts)</label>
+    <label><input type="checkbox" name="can_manage_mod_library"> Mod library (upload, assign and delete mods for every server)</label>
     <button type="submit">Generate invite link</button>
   </form>
 </div>

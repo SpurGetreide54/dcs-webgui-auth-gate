@@ -212,6 +212,12 @@ for (const table of ["admin_server_access", "invite_server_access"]) {
   addColumnIfMissing(table, "can_restart", "INTEGER NOT NULL DEFAULT 0");
 }
 
+// guarded migration adding the mod library permission to accounts and
+// invites; every row starts at 0, a site admin does not get it either
+for (const table of ["admins", "invites"]) {
+  addColumnIfMissing(table, "can_manage_mod_library", "INTEGER NOT NULL DEFAULT 0");
+}
+
 // guarded migration adding update_triggered_at, the cooldown guard's
 // own timestamp column
 // see docs/Why.md#why-does-update_state-track-when-an-update-was-last-triggered

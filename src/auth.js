@@ -216,6 +216,14 @@ function requireAccountManager(req, res, next) {
   next();
 }
 
+// express middleware: require the logged-in admin to manage the mod library
+function requireModLibraryManager(req, res, next) {
+  if (!req.admin.can_manage_mod_library) {
+    return res.status(403).send("Forbidden: mod library access required.");
+  }
+  next();
+}
+
 // expose every public function and the session cookie's own name
 module.exports = {
   SESSION_COOKIE,
@@ -240,4 +248,5 @@ module.exports = {
   destroySession,
   requireAuth,
   requireAccountManager,
+  requireModLibraryManager,
 };

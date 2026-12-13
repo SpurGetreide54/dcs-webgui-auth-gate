@@ -190,8 +190,8 @@ app.post("/invite/:token", express.urlencoded({ extended: false }), (req, res) =
   try {
     info = db.transaction(() => {
       const inserted = db
-        .prepare("INSERT INTO admins (username, password_hash, can_manage_accounts) VALUES (?, ?, ?)")
-        .run(username, auth.hashPassword(password), invite.can_manage_accounts);
+        .prepare("INSERT INTO admins (username, password_hash, can_manage_accounts, can_manage_mod_library) VALUES (?, ?, ?, ?)")
+        .run(username, auth.hashPassword(password), invite.can_manage_accounts, invite.can_manage_mod_library);
       for (const grant of invitesDb.getInviteAccess(invite.id)) {
         serversDb.setAccess(inserted.lastInsertRowid, grant.server_id, {
           canUploadMissions: grant.can_upload_missions,
@@ -257,7 +257,7 @@ function loadAccountsPageData(req, { error, notice, inviteUrl } = {}) {
   }
   const servers = serversDb.getAllServers();
   invitesDb.pruneExpired();
-  const admins = db.prepare("SELECT id, username, can_manage_accounts FROM admins ORDER BY id").all();
+  const admins = db.prepare("SELECT id, username, can_manage_accounts, can_manage_mod_library FROM admins ORDER BY id").all();
   const accessByAdmin = serversDb.getAccessibleServersBatch(admins.map((a) => a.id));
   const accounts = admins.map((a) => ({ ...a, access: accessByAdmin.get(a.id) }));
   const invites = invitesDb.listValidInvites();
@@ -338,7 +338,10 @@ accountsRouter.post("/invites/:id/permissions", auth.requireAccountManager, expr
 
 accountsRouter.post("/invite", auth.requireAccountManager, express.urlencoded({ extended: false }), (req, res) => {
   invitesDb.pruneExpired();
-  const { token } = invitesDb.createInvite({ canManageAccounts: Boolean(req.body.can_manage_accounts) });
+  const { token } = invitesDb.createInvite({
+    canManageAccounts: Boolean(req.body.can_manage_accounts),
+    canManageModLibrary: Boolean(req.body.can_manage_mod_library),
+  });
   // starts with no server permissions, granted afterward from the
   // pending invite's own permissions button
   const inviteUrl = `${req.protocol}://${req.get("host")}/invite/${token}`;
@@ -353,6 +356,7 @@ accountsRouter.post("/invites/:id", auth.requireAccountManager, express.urlencod
     return res.redirect("/admin/accounts");
   }
   invitesDb.setCanManageAccounts(inviteId, Boolean(req.body.can_manage_accounts));
+  invitesDb.setCanManageModLibrary(inviteId, Boolean(req.body.can_manage_mod_library));
   res.redirect("/admin/accounts");
 });
 
@@ -373,8 +377,8 @@ accountsRouter.post("/", auth.requireAccountManager, express.urlencoded({ extend
     return res.redirect("/admin/accounts");
   }
   try {
-    db.prepare("INSERT INTO admins (username, password_hash, can_manage_accounts) VALUES (?, ?, ?)")
-      .run(username, auth.hashPassword(password), can_manage_accounts ? 1 : 0);
+    db.prepare("INSERT INTO admins (username, password_hash, can_manage_accounts, can_manage_mod_library) VALUES (?, ?, ?, ?)")
+      .run(username, auth.hashPassword(password), can_manage_accounts ? 1 : 0, req.body.can_manage_mod_library ? 1 : 0);
   } catch (err) {
     if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
       flash.setFlash(res, { error: "That username is already taken." });
@@ -407,7 +411,11 @@ accountsRouter.post("/:id", auth.requireAccountManager, express.urlencoded({ ext
     flash.setFlash(res, { error: "Can't remove the last site admin's account-management access." });
     return res.redirect("/admin/accounts");
   }
-  db.prepare("UPDATE admins SET can_manage_accounts = ? WHERE id = ?").run(canManage ? 1 : 0, targetId);
+  db.prepare("UPDATE admins SET can_manage_accounts = ?, can_manage_mod_library = ? WHERE id = ?").run(
+    canManage ? 1 : 0,
+    req.body.can_manage_mod_library ? 1 : 0,
+    targetId
+  );
   res.redirect("/admin/accounts");
 });
 
