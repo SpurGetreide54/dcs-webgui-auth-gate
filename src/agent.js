@@ -19,6 +19,7 @@ const { isVersionGreater } = require("./versionCompare");
 const { INSTANCE_NAME_RE, isReservedInstanceName, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { createModEngine } = require("./modEngine");
 const { createInstallManager } = require("./modInstall");
+const { createLinkJob } = require("./modLinkJob");
 const { hasArchiveExtension } = require("./sevenZip");
 const { otherSlot } = require("./activeSlot");
 const { readTailEntries } = require("./logTail");
@@ -592,6 +593,9 @@ app.locals.installManager = createInstallManager({ savedGamesRoot: SAVED_GAMES_R
 const MAX_ARCHIVE_BYTES = Number(process.env.MAX_MOD_ARCHIVE_BYTES || 2 * 1024 * 1024 * 1024);
 const MAX_CHUNK_BYTES = 64 * 1024 * 1024;
 
+// the download from a link, next to the install job
+app.locals.linkJob = createLinkJob({ installManager: app.locals.installManager, maxBytes: MAX_ARCHIVE_BYTES });
+
 // the http status for an install answer that failed
 const INSTALL_ERROR_STATUS = { "no-job": 404, "bad-id": 400, "bad-choice": 400, "bad-plan": 400, empty: 400, "too-many": 409, failed: 500 };
 
@@ -688,7 +692,28 @@ app.post("/admin/mods/install/commit", checkToken, express.json(), asyncHandler(
 }));
 
 app.post("/admin/mods/install/cancel", checkToken, express.json(), asyncHandler(async (req, res) => {
+  // a download that runs is stopped first, so it cannot put a file into a cancelled job
+  await req.app.locals.linkJob.cancel();
   sendInstallResult(res, await req.app.locals.installManager.cancel());
+}));
+
+// the state of the link download: waiting for a login, a password or a choice, or its progress
+app.get("/admin/mods/install/link", checkToken, (req, res) => {
+  res.json(req.app.locals.linkJob.status());
+});
+
+// starts a download from a link, or sends the next step of one that asked for a password or a choice
+app.post("/admin/mods/install/link", checkToken, express.json(), (req, res) => {
+  const { link, user, password, file } = req.body || {};
+  if (typeof link !== "string" || link.length > 2000) return res.status(400).json({ error: "A link is needed.", code: "bad-link" });
+  const text = (value) => (typeof value === "string" && value.length <= 500 ? value : undefined);
+  const result = req.app.locals.linkJob.start({ link, user: text(user), password: text(password), file: text(file) });
+  if (result.ok) return res.json(result);
+  res.status(result.code === "bad-link" ? 400 : 409).json({ error: result.error, code: result.code });
+});
+
+app.post("/admin/mods/install/link/cancel", checkToken, express.json(), asyncHandler(async (req, res) => {
+  res.json(await req.app.locals.linkJob.cancel());
 }));
 
 // section: restart one dcs server after a countdown
