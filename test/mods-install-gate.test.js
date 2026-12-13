@@ -195,6 +195,27 @@ test("a bad id is refused, a new version of an existing mod keeps its name, canc
   assert.match(cancelled.text, /The install was cancelled|Start an install/);
 });
 
+test("remembered destinations show up on the next install of the same mod", async () => {
+  const lib = makeAdmin("inst-lib4", { library: true });
+  await postForm("/admin/mods/install/start", {}, lib.cookie);
+  await upload(lib.cookie, "Kept.zip", archive({ "Kept/entry.lua": "e" }), 1000);
+  await postForm("/admin/mods/install/part", { fileName: "Kept.zip" }, lib.cookie);
+  await app().installManager.idle();
+  const first = await (await get("/admin/mods/install", lib.cookie)).text();
+  assert.match(first, /Remember these destinations/);
+  assert.match(first, /guessed/);
+  await postForm("/admin/mods/install/review", { action: "install", mod_id: "Kept", version: "1", remember: "1", "keep-1-0": "on", "dest-1-0": "Mods/tech/Elsewhere" }, lib.cookie);
+
+  await postForm("/admin/mods/install/start", {}, lib.cookie);
+  await upload(lib.cookie, "Kept2.zip", archive({ "Kept/entry.lua": "e2" }), 1000);
+  await postForm("/admin/mods/install/part", { fileName: "Kept2.zip" }, lib.cookie);
+  await app().installManager.idle();
+  const second = await (await get("/admin/mods/install", lib.cookie)).text();
+  assert.match(second, /value="Mods\/tech\/Elsewhere"/);
+  assert.match(second, /remembered/);
+  await postForm("/admin/mods/install/cancel", {}, lib.cookie);
+});
+
 test("a piece that is out of order is answered with the agent's size", async () => {
   const lib = makeAdmin("inst-lib3", { library: true });
   await postForm("/admin/mods/install/start", {}, lib.cookie);

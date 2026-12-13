@@ -178,7 +178,12 @@ function createInstallManager({
       const list = choice.loose ? part && part.loose : part && part.items;
       const target = list && list[choice.index];
       if (!target) return { ok: false, code: "bad-choice", error: "That item is not in the install." };
-      if (typeof choice.destination === "string") target.destination = choice.destination.trim();
+      if (typeof choice.destination === "string") {
+        const typed = choice.destination.trim();
+        // an edited destination is no longer a guess
+        if (typed !== target.destination) target.guessed = false;
+        target.destination = typed;
+      }
       if (typeof choice.drop === "boolean") target.drop = choice.drop;
     }
     return { ok: true, status: describe() };
@@ -196,7 +201,7 @@ function createInstallManager({
   }
 
   // moves the reviewed parts into the library as one version
-  async function commit({ modId, name, version }) {
+  async function commit({ modId, name, version, remember = false }) {
     if (!job || job.state !== "review") return { ok: false, code: "bad-state", error: "There is nothing to install." };
     if (typeof modId !== "string" || !ID_RE.test(modId)) return { ok: false, code: "bad-id", error: "The mod id is not valid." };
     if (typeof version !== "string" || !ID_RE.test(version)) return { ok: false, code: "bad-id", error: "The version is not valid." };
@@ -231,10 +236,39 @@ function createInstallManager({
     // a new mod gets its name, an existing one keeps the name it has
     const metaFile = path.join(libraryRoot, modId, "mod.json");
     if (!(await fs.lstat(metaFile).catch(() => null))) await fs.writeFile(metaFile, JSON.stringify({ name: displayName, created: now() }, null, 2));
+    // case: the user asked to keep the chosen destinations for this mod
+    if (remember === true) await rememberDestinations(modId, job.parts);
     job.state = "done";
     job.result = `${displayName} version ${version} is in the library.`;
     await fs.rm(jobDir(), { recursive: true, force: true });
     return { ok: true, modId, version, status: describe() };
+  }
+
+  // the key of an item in the remembered map, an archive's own files have no source name
+  const destinationKey = (source) => source || ".";
+
+  // stores the destinations of the installed items next to the mod, a later install of the mod starts with them
+  async function rememberDestinations(modId, parts) {
+    const file = path.join(libraryRoot, modId, "destinations.json");
+    const map = {};
+    for (const part of parts) {
+      for (const item of part.items) if (!item.drop) map[destinationKey(item.source)] = item.destination;
+      for (const l of part.loose) if (!l.drop && l.destination) map[destinationKey(l.source)] = l.destination;
+    }
+    await fs.writeFile(file, JSON.stringify({ destinations: map }, null, 2));
+  }
+
+  // the destinations remembered for a mod, an empty map when there are none
+  async function destinationsOf(modId) {
+    if (typeof modId !== "string" || !ID_RE.test(modId)) return { ok: false, code: "bad-id", error: "The mod id is not valid." };
+    try {
+      const data = JSON.parse(await fs.readFile(path.join(libraryRoot, modId, "destinations.json"), "utf8"));
+      const map = data && typeof data.destinations === "object" && data.destinations ? data.destinations : {};
+      // only plain text values are handed on
+      return { ok: true, destinations: Object.fromEntries(Object.entries(map).filter(([, v]) => typeof v === "string")) };
+    } catch {
+      return { ok: true, destinations: {} };
+    }
   }
 
   // stops the job and removes everything it staged
@@ -251,7 +285,7 @@ function createInstallManager({
     await fs.rm(stagingRoot, { recursive: true, force: true });
   }
 
-  return { start, incomingPath, checkSpace, addPart, update, removePart, commit, cancel, recover, status: describe, idle };
+  return { start, incomingPath, checkSpace, addPart, update, removePart, commit, destinationsOf, cancel, recover, status: describe, idle };
 }
 
 module.exports = { STAGING_DIR_NAME, DEFAULT_RESERVE_BYTES, MAX_PARTS, diskCheck, formatBytes, createInstallManager };

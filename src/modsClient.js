@@ -48,7 +48,8 @@ const installStart = (requestedBy) => call("POST", "/admin/mods/install", { requ
 const installAddPart = (fileName) => call("POST", "/admin/mods/install/part", { fileName });
 const installUpdate = (placements) => call("POST", "/admin/mods/install/update", { placements });
 const installRemovePart = (n) => call("POST", "/admin/mods/install/remove-part", { n });
-const installCommit = ({ modId, name, version, requestedBy }) => call("POST", "/admin/mods/install/commit", { modId, name, version, requestedBy });
+const installCommit = ({ modId, name, version, remember, requestedBy }) => call("POST", "/admin/mods/install/commit", { modId, name, version, remember: remember === true, requestedBy });
+const rememberedDestinations = (modId) => call("GET", `/admin/mods/library/${enc(modId)}/destinations`);
 const installCancel = () => call("POST", "/admin/mods/install/cancel", {});
 const linkStatus = () => call("GET", "/admin/mods/install/link");
 const linkStart = (fields) => call("POST", "/admin/mods/install/link", fields);
@@ -90,6 +91,7 @@ module.exports = {
   installUpdate,
   installRemovePart,
   installCommit,
+  rememberedDestinations,
   installCancel,
   linkStatus,
   linkStart,

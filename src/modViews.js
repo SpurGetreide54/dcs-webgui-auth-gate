@@ -307,24 +307,27 @@ function linkForm(link) {
 }
 
 // the review of what the archives hold, with the places to change and the mod's name and version
-function reviewForm(install, library, suggested) {
+function reviewForm(install, library, suggested, remembered = {}) {
   const parts = install.parts
     .map((part) => {
       const items = part.items
-        .map(
-          (item) => `<tr>
+        .map((item) => {
+          // a guess that was not edited gives way to the destination kept for this mod
+          const kept = item.guessed ? remembered[item.source || "."] : undefined;
+          const destination = kept || item.destination;
+          return `<tr>
         <td><input type="checkbox" name="keep-${part.n}-${item.index}" ${item.drop ? "" : "checked"} aria-label="Install ${escapeHtml(item.source || part.name)}"></td>
         <td>${escapeHtml(item.source || "(the files of the archive)")}</td>
         <td>${escapeHtml(item.kind)}</td>
-        <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(item.destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${item.guessed ? ' <span class="hint">guessed</span>' : ""}</td>
-      </tr>`
-        )
+        <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${kept ? ' <span class="hint">remembered</span>' : item.guessed ? ' <span class="hint">guessed</span>' : ""}</td>
+      </tr>`;
+        })
         .join("");
       const loose = part.loose
         .map(
           (l) => `<tr>
         <td>${escapeHtml(l.source)}</td>
-        <td><input type="text" name="loose-${part.n}-${l.index}" value="${escapeHtml(l.destination)}" maxlength="300" placeholder="leave empty to skip" aria-label="Destination of ${escapeHtml(l.source)}"></td>
+        <td><input type="text" name="loose-${part.n}-${l.index}" value="${escapeHtml(l.destination || remembered[l.source] || "")}" maxlength="300" placeholder="leave empty to skip" aria-label="Destination of ${escapeHtml(l.source)}"></td>
       </tr>`
         )
         .join("");
@@ -346,14 +349,16 @@ function reviewForm(install, library, suggested) {
   <label>Name shown <input type="text" name="name" maxlength="100" placeholder="same as the id"></label>
   <label>Version <input type="text" name="version" value="1" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}"></label>
   <p class="hint">An id that is in the library already adds a new version to that mod, and its name stays. A version is never overwritten.</p>
-  <button type="submit" name="action" value="install">Install</button>
-  <button type="submit" name="action" value="save">Save the choices</button>
+  <label class="check"><input type="checkbox" name="remember" value="1" checked> Remember these destinations for this mod</label>
+  <div class="form-actions">
+    <button type="submit" name="action" value="install">Install</button>
+  </div>
 </form>`;
 }
 
 // the install page: start, add archives, review, finish
 // install is the agent's job status, link is the agent's link status, library may be null
-function installPage({ admin, install, link, library, suggested, problem, error, notice }) {
+function installPage({ admin, install, link, library, suggested, remembered = {}, problem, error, notice }) {
   const state = install ? install.state : "idle";
   const busy = BUSY_INSTALL_STATES.includes(state) || (link && BUSY_LINK_STATES.includes(link.state));
   const open = ["waiting", "review", "unpacking", "committing"].includes(state);
@@ -378,7 +383,7 @@ function installPage({ admin, install, link, library, suggested, problem, error,
           .join("")}</ul>`
       : "";
     body = `${errorLine}${unpacking}
-${state === "review" ? reviewForm(install, library, suggested) : ""}
+${state === "review" ? reviewForm(install, library, suggested, remembered) : ""}
 ${parts}
 ${state === "waiting" || state === "review" ? `<h3>${state === "review" ? "Add another archive to this mod" : "Add an archive"}</h3>${addArchiveForms(link)}` : ""}
 <form method="post" action="/admin/mods/install/cancel"><button type="submit" class="destructive">Cancel the install</button></form>`;

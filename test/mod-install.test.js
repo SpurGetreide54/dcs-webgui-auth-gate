@@ -254,3 +254,26 @@ test("the real 7-Zip unpacks the user's kind of unstructured archive", { skip: a
   assert.equal((await manager.commit({ modId: "pylons", name: "Pylons", version: "1" })).ok, true);
   assert.equal(fs.existsSync(library(root, "pylons", "versions", "1", "Mods", "tech", "AirRacePylons", "Shapes", "a.edm")), true);
 });
+
+test("remembered destinations are stored per mod, read back, and an edit ends the guess", async () => {
+  const { manager } = setup();
+  await manager.start({ requestedBy: "tester" });
+  await giveArchive(manager, "Heli.zip", { "Heli/entry.lua": "e" });
+  // case: an edited destination is no longer a guess
+  const edited = manager.update({ placements: [{ part: 1, index: 0, destination: "Mods/tech/Custom" }] });
+  assert.equal(edited.status.parts[0].items[0].guessed, false);
+  const done = await manager.commit({ modId: "heli", name: "Heli", version: "1", remember: true });
+  assert.equal(done.ok, true);
+  assert.deepEqual((await manager.destinationsOf("heli")).destinations, { Heli: "Mods/tech/Custom" });
+  // a mod without memory, and a bad id
+  assert.deepEqual((await manager.destinationsOf("other")).destinations, {});
+  assert.equal((await manager.destinationsOf("../x")).ok, false);
+});
+
+test("nothing is remembered unless asked", async () => {
+  const { manager } = setup();
+  await manager.start({ requestedBy: "tester" });
+  await giveArchive(manager, "Heli.zip", { "Heli/entry.lua": "e" });
+  await manager.commit({ modId: "heli", name: "Heli", version: "1" });
+  assert.deepEqual((await manager.destinationsOf("heli")).destinations, {});
+});

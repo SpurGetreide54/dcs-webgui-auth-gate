@@ -66,13 +66,17 @@ function register(app, { requireServerAccess }) {
     const typed = typeof req.query.link === "string" ? req.query.link.slice(0, 2000) : "";
     const first = install.ok && install.data.parts && install.data.parts[0];
     const base = first ? (first.items[0] && first.items[0].source) || first.name.replace(/\.[^.]+$/, "") : "";
+    const suggested = idFromFolderName(base);
+    // destinations kept from an earlier install of the mod with this id
+    const remembered = suggested && isId(suggested) ? await modsClient.rememberedDestinations(suggested) : null;
     res.send(
       modViews.installPage({
         admin: req.admin,
         install: install.ok ? install.data : null,
+        remembered: remembered && remembered.ok ? remembered.data.destinations : {},
         link: link.ok ? { ...link.data, link: typed } : { state: "idle", link: typed },
         library: library.ok ? library.data : null,
-        suggested: idFromFolderName(base),
+        suggested,
         problem: install.ok ? null : install.error,
         ...flash.readFlash(req, res),
       })
@@ -144,7 +148,7 @@ function register(app, { requireServerAccess }) {
     const version = typeof body.version === "string" ? body.version.trim() : "";
     // case: an id or a version the library does not take
     if (!isId(modId) || !isId(version)) return backToInstall(res, { ok: false, error: "The mod id and the version may hold letters, digits, dot, dash and underscore, and start with a letter or digit." });
-    const done = await modsClient.installCommit({ modId, name: typeof body.name === "string" ? body.name : "", version, requestedBy: req.admin.username });
+    const done = await modsClient.installCommit({ modId, name: typeof body.name === "string" ? body.name : "", version, remember: body.remember === "1", requestedBy: req.admin.username });
     if (!done.ok) return backToInstall(res, done);
     console.log(`mods: ${req.admin.username} installed ${modId} version ${version}`);
     flash.setFlash(res, { notice: `${modId} version ${version} is in the library. Assign it to servers below.` });

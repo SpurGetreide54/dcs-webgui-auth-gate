@@ -685,10 +685,15 @@ app.post("/admin/mods/install/remove-part", checkToken, express.json(), asyncHan
 }));
 
 app.post("/admin/mods/install/commit", checkToken, express.json(), asyncHandler(async (req, res) => {
-  const { modId, name, version } = req.body || {};
-  const result = await req.app.locals.installManager.commit({ modId, name, version });
+  const { modId, name, version, remember } = req.body || {};
+  const result = await req.app.locals.installManager.commit({ modId, name, version, remember: remember === true });
   if (result.ok) console.log(`mods: ${modId} version ${version} installed, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
   sendInstallResult(res, result);
+}));
+
+// the destinations remembered for a mod, for the review page of a later install
+app.get("/admin/mods/library/:modId/destinations", checkToken, asyncHandler(async (req, res) => {
+  sendInstallResult(res, await req.app.locals.installManager.destinationsOf(req.params.modId));
 }));
 
 app.post("/admin/mods/install/cancel", checkToken, express.json(), asyncHandler(async (req, res) => {
