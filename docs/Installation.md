@@ -64,7 +64,9 @@ maintainer concern, not a normal install step.
    Run the installer again later and it keeps the values of the
    installed service: a flag you leave out keeps its stored value, a flag
    you pass wins. Pass a flag empty to drop its value, for example
-   `-AgentBindAddress ""` to bind every interface again.
+   `-AgentBindAddress ""` to bind every interface again. A variable the
+   installer does not know stays too. To drop one, run `uninstall.ps1`
+   first and install again.
 5. Read the generated token, and copy it into the auth-gate's
    `MISSION_AGENT_TOKEN`:
    ```
