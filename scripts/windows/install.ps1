@@ -245,6 +245,7 @@ Write-Host "    Status:  Get-Service $ServiceName"
 Write-Host "    Log:     $InstallDir\agent.log"
 Write-Host "    Remove:  uninstall.ps1"
 if (-not $MissionAgentToken) {
-    Write-Host "    Token:   Get-Content $InstallDir\agent-token.txt"
+    # single quotes keep a path with a space (program files) in one piece when pasted
+    Write-Host "    Token:   Get-Content '$InstallDir\agent-token.txt'"
     Write-Host "             Set this as MISSION_AGENT_TOKEN on the auth-gate side."
 }
