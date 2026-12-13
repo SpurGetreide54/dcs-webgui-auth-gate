@@ -1455,6 +1455,37 @@ parameter is treated as "no change requested," never as "requested
 Any," so a previously-restricted rule is never silently widened back
 to open just because a later re-run left the flag off.
 
+## Why does install.ps1 reuse the values of the installed service?
+
+The installer removes and registers the service again on every run, so
+a run that left out a flag used to drop the value that flag had set.<br>
+`DCS_SAVED_GAMES_ROOT` fell back to the installing user's folder, the
+port to 4000, and a pinned token or a narrowed bind address simply
+vanished.<br>The installer now reads the environment of the installed
+service from the registry first, the same value the upgrade guide
+used to tell you to read by hand. For each setting a flag passed on
+this run wins, then the stored value, then the built-in default.
+
+A flag is "passed" even when it is empty (`$PSBoundParameters`), so
+`-AgentBindAddress ""` or `-MissionAgentToken ""` is how you drop a
+stored value. There is no reset switch, because one would also drop the
+values you wanted to keep.
+
+Variables the installer does not know are carried over as they are, so
+a variable added by hand, or by a later release, survives a re-run
+without the installer having to learn its name. The three file paths
+(`MISSION_AGENT_TOKEN_FILE`, `AGENT_LOG_FILE`,
+`AGENT_KEY_STATE_FILE`) are the exception: they are always written from
+`InstallDir`, see "Why are token and log paths pinned to InstallDir?".
+
+The output names what was reused. The token is only named, never
+printed, because console output gets pasted into logs and chats. Other
+variables are shown by name only, as the installer cannot know whether
+one of them is a secret.
+
+Same shape as `scripts/linux/install.sh`, which takes its defaults from
+the deployed `.env`.
+
 ## Why are both NSSM checksums pinned instead of fetched fresh?
 
 Both were verified once against the real nssm.cc download and pinned

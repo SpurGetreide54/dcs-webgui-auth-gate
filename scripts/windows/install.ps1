@@ -14,6 +14,12 @@
   for each A/B slot, and starts it. No UI. Status/output goes to a plain
   rotating log file.
 
+  A re-run keeps the values of the installed service: a parameter that
+  is left out takes the stored value, a parameter that is passed wins.
+  Pass -AgentBindAddress "" or -MissionAgentToken "" to clear one.
+  Variables the installer does not know are kept as they are.
+  See docs/Why.md#why-does-installps1-reuse-the-values-of-the-installed-service
+
   See docs/Why.md#why-does-installps1-only-ever-point-the-junction-at-slot-a
   for why the junction always resets to releases\a\ on every run.
 
@@ -23,7 +29,8 @@
   to agent-token.txt in the install directory. Read that file to get the
   value, then set MISSION_AGENT_TOKEN to match on the auth-gate side. Pass
   this parameter only to pin a specific value instead (e.g. restoring a
-  known-good token).
+  known-good token). A re-run keeps the pinned token of the installed
+  service, pass "" to drop it.
 
 .PARAMETER DcsSavedGamesRoot
   Path to the Windows user's "Saved Games" folder that holds every DCS
@@ -31,17 +38,18 @@
   defaults to the installing user's own "Saved Games" folder. Pass this
   explicitly when the service should look under a different account's
   folder instead, e.g. a dedicated dcsservice account DCS actually runs
-  under.
+  under. A re-run keeps the folder of the installed service.
 
 .PARAMETER AgentPort
   Port the agent listens on. Must match MISSION_AGENT_URL's port on the
-  auth-gate side.
+  auth-gate side. A re-run keeps the port of the installed service.
 
 .PARAMETER AgentBindAddress
   Local interface the agent listens on. Optional, defaults to "" (bind
   every interface). Pass the address of the interface reachable from the
   auth-gate VM to narrow it, e.g. a hypervisor-internal virtual switch
-  address.
+  address. A re-run keeps the address of the
+  installed service, pass "" to bind every interface again.
 
 .PARAMETER AuthGateAddress
   Remote address the Windows Firewall rules restrict inbound connections
@@ -83,6 +91,83 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# ---- helpers for reusing the installed service's values ----
+
+# turns "key=value" lines into an ordered table, an empty value counts as unset
+function ConvertFrom-EnvLines {
+    param([string[]]$Lines)
+    $values = [ordered]@{}
+    foreach ($line in @($Lines)) {
+        $text = ("$line" -replace "[\r\n]+$", "")
+        # the first = splits, so a value may hold more of them
+        $at = $text.IndexOf("=")
+        # branch: blank line or no key, nothing to keep
+        if ($at -lt 1) { continue }
+        $key = $text.Substring(0, $at).Trim()
+        $value = $text.Substring($at + 1)
+        # branch: empty value, drop an earlier value of the same key
+        if ($value -eq "") { $values.Remove($key); continue }
+        # branch: a later line wins over an earlier one
+        $values[$key] = $value
+    }
+    return $values
+}
+
+# reads the environment of the installed service from the registry, empty when there is none
+function Read-InstalledEnv {
+    param([string]$Name)
+    $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name\Parameters"
+    try {
+        $lines = (Get-ItemProperty -Path $key -Name AppEnvironmentExtra -ErrorAction Stop).AppEnvironmentExtra
+    } catch {
+        # branch: no service, or one without environment values
+        return [ordered]@{}
+    }
+    return ConvertFrom-EnvLines -Lines $lines
+}
+
+# ---- reuse what the installed service holds ----
+
+$InstalledEnv = Read-InstalledEnv -Name $ServiceName
+# the names this script writes itself, everything else in the table is carried over
+$PinnedEnvNames = @("MISSION_AGENT_TOKEN_FILE", "AGENT_LOG_FILE", "AGENT_KEY_STATE_FILE")
+$KnownEnvNames = @("DCS_SAVED_GAMES_ROOT", "AGENT_PORT", "AGENT_BIND_ADDRESS", "MISSION_AGENT_TOKEN")
+$ReusedNotes = @()
+$ReusedOtherNames = @()
+
+# a parameter left out takes the stored value, a parameter that was passed wins
+if (-not $PSBoundParameters.ContainsKey("DcsSavedGamesRoot") -and $InstalledEnv["DCS_SAVED_GAMES_ROOT"]) {
+    $DcsSavedGamesRoot = $InstalledEnv["DCS_SAVED_GAMES_ROOT"]
+    $ReusedNotes += "DCS_SAVED_GAMES_ROOT=$DcsSavedGamesRoot"
+}
+$storedPort = 0
+if (-not $PSBoundParameters.ContainsKey("AgentPort") -and [int]::TryParse("$($InstalledEnv["AGENT_PORT"])", [ref]$storedPort) -and $storedPort -gt 0) {
+    $AgentPort = $storedPort
+    $ReusedNotes += "AGENT_PORT=$AgentPort"
+}
+if (-not $PSBoundParameters.ContainsKey("AgentBindAddress") -and $InstalledEnv["AGENT_BIND_ADDRESS"]) {
+    $AgentBindAddress = $InstalledEnv["AGENT_BIND_ADDRESS"]
+    $ReusedNotes += "AGENT_BIND_ADDRESS=$AgentBindAddress"
+}
+# the token is a secret, only its name is shown
+if (-not $PSBoundParameters.ContainsKey("MissionAgentToken") -and $InstalledEnv["MISSION_AGENT_TOKEN"]) {
+    $MissionAgentToken = $InstalledEnv["MISSION_AGENT_TOKEN"]
+    $ReusedNotes += "MISSION_AGENT_TOKEN (kept, not shown)"
+}
+# variables this script does not know are carried over unchanged, only their names are shown
+$ExtraEnvLines = @()
+foreach ($name in $InstalledEnv.Keys) {
+    if ($KnownEnvNames -contains $name -or $PinnedEnvNames -contains $name) { continue }
+    $ExtraEnvLines += "$name=$($InstalledEnv[$name])"
+    $ReusedOtherNames += $name
+}
+if ($ReusedOtherNames) { $ReusedNotes += "other variables: $($ReusedOtherNames -join ', ')" }
+if ($ReusedNotes) {
+    Write-Host "==> Reusing from the installed service: $($ReusedNotes -join '; ')"
+}
+
+# ---- checks before anything is changed ----
 
 if (-not (Test-Path $AgentExePath)) {
     throw "agent.exe not found at '$AgentExePath'. Build it first (scripts/build-agent-exe.sh) and copy it next to this script, or pass -AgentExePath."
@@ -194,6 +279,8 @@ $envLines = @(
     "AGENT_LOG_FILE=$InstallDir\agent.log",
     "AGENT_KEY_STATE_FILE=$InstallDir\agent-key-state.json"
 )
+# variables of the installed service that this script does not know
+$envLines += $ExtraEnvLines
 if ($MissionAgentToken) {
     $envLines += "MISSION_AGENT_TOKEN=$MissionAgentToken"
 }
