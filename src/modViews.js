@@ -112,7 +112,8 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, canRestar
       return `<tr>
         <td>${escapeHtml(mod.name)}</td>
         <td>${status}</td>
-        <td class="mod-actions">${picker}${off}
+        <td class="mod-actions">${picker}${off}</td>
+        <td class="mod-actions mod-remove">
           <form method="post" action="/s/${slug}/mods/remove" class="inline-form" onsubmit="return confirm(${escapeHtml(JSON.stringify(`Remove ${mod.name} from this server? It is switched off here and stays in the library. Only a library admin can assign it to this server again.`))})">
             <input type="hidden" name="mod_id" value="${escapeHtml(mod.id)}">
             <button type="submit" class="destructive">Remove from this server</button>
@@ -123,7 +124,7 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, canRestar
     .join("");
 
   const missingRows = missing
-    .map((id) => `<tr><td>${escapeHtml(id)}</td><td colspan="2">Assigned, but no longer in the library.</td></tr>`)
+    .map((id) => `<tr><td>${escapeHtml(id)}</td><td colspan="3">Assigned, but no longer in the library.</td></tr>`)
     .join("");
 
   const handRows = handInstalled
@@ -142,8 +143,8 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, canRestar
   const body = problem
     ? problemBox(problem)
     : `<table>
-  <thead><tr><th>Mod</th><th>State</th><th></th></tr></thead>
-  <tbody>${rows}${missingRows || ""}${rows || missingRows ? "" : '<tr><td colspan="3">No mod is assigned to this server. A library admin assigns mods.${libraryLink}</td></tr>'}</tbody>
+  <thead><tr><th>Mod</th><th>State</th><th></th><th></th></tr></thead>
+  <tbody>${rows}${missingRows || ""}${rows || missingRows ? "" : `<tr><td colspan="4">No mod is assigned to this server. A library admin assigns mods.${libraryLink}</td></tr>`}</tbody>
 </table>
 ${
   handInstalled.length

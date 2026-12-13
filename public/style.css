@@ -308,6 +308,9 @@ ul.server-list li.server-row {
 }
 .inline-form button, .restart-hint button { white-space: nowrap; }
 .mod-actions { white-space: nowrap; }
+/* the remove button has its own cell at the right end of the row */
+.mod-remove { text-align: right; }
+.mod-remove .inline-form { margin-right: 0; }
 /* the install page: upload and link side by side, review tables with wide destination fields */
 .install-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .install-form { max-width: none; }
