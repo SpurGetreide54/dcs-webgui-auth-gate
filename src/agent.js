@@ -20,6 +20,7 @@ const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = requir
 const { otherSlot } = require("./activeSlot");
 const { readTailEntries } = require("./logTail");
 const restart = require("./restart");
+const instanceStatus = require("./instanceStatus");
 const { listenWithRetry } = require("./listenRetry");
 
 // __AGENT_VERSION__ is baked in at build time by build-agent-exe.sh's
@@ -495,6 +496,28 @@ app.post("/admin/webgui/:instanceName/ensure-port", checkToken, requireInstanceD
     await fs.writeFile(cfgPath, `${line}\n`, "utf8");
   }
   res.json({ ok: true, webguiPort: port, created: true });
+}));
+
+// section: the state and players of each dcs server
+
+// one manager for the whole agent, tests swap it through app.locals
+// the restart manager is read at call time, so a swapped one counts too
+app.locals.statusManager = instanceStatus.createStatusManager({
+  readPort: async (instanceName) => {
+    const dir = resolveInstanceDir(instanceName);
+    return dir ? (await readWebguiPort(dir)).webguiPort : null;
+  },
+  restartStatus: (instanceName) => app.locals.restartManager.status(instanceName),
+});
+
+// asks for the status of many servers at once, the gate sends the names it knows
+app.post("/admin/status", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const names = req.body?.instances;
+  // case: not a list of names, or more than one dashboard can hold
+  if (!Array.isArray(names) || names.length > instanceStatus.MAX_NAMES || names.some((name) => resolveInstanceDir(name) === null)) {
+    return res.status(400).json({ error: `instances must be a list of up to ${instanceStatus.MAX_NAMES} valid instance names.` });
+  }
+  res.json({ statuses: await req.app.locals.statusManager.statuses(names) });
 }));
 
 // section: restart one dcs server after a countdown
