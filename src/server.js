@@ -24,6 +24,7 @@ const settings = require("./settings");
 const appLog = require("./appLog");
 const flash = require("./flash");
 const restart = require("./restart");
+const serverStatus = require("./serverStatus");
 const stateDir = require("./stateDir");
 const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { COOKIE_SECURE } = flash;
@@ -226,6 +227,14 @@ app.get("/", (req, res) => {
   const servers = serversDb.getAccessibleServers(req.admin.id);
   res.send(views.dashboardPage({ admin: req.admin, servers }));
 });
+
+// the state and player count of each server this admin may see, the
+// dashboard page asks for it every few seconds while the tab is open
+app.get("/status.json", asyncHandler(async (req, res) => {
+  const servers = serversDb.getAccessibleServers(req.admin.id);
+  res.set("Cache-Control", "no-store");
+  res.json({ statuses: await serverStatus.fetchServerStatuses(servers) });
+}));
 
 // section: account management
 // the full page for site admins, read-only "my account" plus

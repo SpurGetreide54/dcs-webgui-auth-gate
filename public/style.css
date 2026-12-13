@@ -241,6 +241,33 @@ ul.server-list li {
   border-radius: 6px;
 }
 
+/* one dashboard row: dot, name, links, a spacer, then the player count */
+ul.server-list li.server-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+}
+.server-link-gap { margin-left: 0.9rem; }
+.server-spacer { flex: 1 1 auto; }
+.player-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* the glowing state dot, colour comes from the status class */
+.status-dot {
+  flex: none;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  background: var(--dot, var(--text-muted));
+  box-shadow: 0 0 0.5rem 0.1rem var(--dot, transparent);
+  transition: background 0.3s, box-shadow 0.3s;
+}
+.status-green { --dot: var(--accent-green); }
+.status-yellow { --dot: var(--accent-yellow); }
+.status-orange { --dot: #e8832a; }
+.status-red { --dot: var(--accent-red); }
+.status-grey { --dot: var(--text-muted); box-shadow: none; }
+
 fieldset {
   border: 1px solid var(--border);
   border-radius: 4px;

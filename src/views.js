@@ -166,21 +166,89 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 function dashboardPage({ admin, servers }) {
   const list = servers.length
     ? `<ul class="server-list">${servers
-        .map(
-          (s) => `<li>
+        .map((s) => {
+          const slug = encodeURIComponent(s.slug);
+          const hasMissions = s.can_upload_missions || s.can_view_missions || s.can_download_missions || s.can_delete_missions;
+          return `<li class="server-row" data-slug="${escapeHtml(s.slug)}">
+        <span class="status-dot status-grey" data-status-dot title="Checking"></span>
+        <span class="sr-only" data-status-text>Checking</span>
         <strong>${escapeHtml(s.name)}</strong>
-        — <a href="/s/${encodeURIComponent(s.slug)}/">Open control panel</a>
-        ${
-          s.can_upload_missions || s.can_view_missions || s.can_download_missions || s.can_delete_missions
-            ? `— <a href="/s/${encodeURIComponent(s.slug)}/missions">Missions</a>`
-            : ""
-        }
-        ${s.can_restart ? `— <a href="/s/${encodeURIComponent(s.slug)}/restart">Restart</a>` : ""}
-      </li>`
-        )
-        .join("")}</ul>`
+        <a href="/s/${slug}/">Open control panel</a>
+        ${hasMissions ? `<a class="server-link-gap" href="/s/${slug}/missions">Missions</a>` : ""}
+        ${s.can_restart ? `<a href="/s/${slug}/restart">Restart</a>` : ""}
+        <span class="server-spacer"></span>
+        <span class="player-count" data-status-players title="Players, without the server itself">—</span>
+      </li>`;
+        })
+        .join("")}</ul>${statusScript()}`
     : `<p>You don't have access to any servers yet. Ask a site admin to grant access.</p>`;
   return layout("Dashboard — DCS Control Panel", list, { admin, active: "dashboard", pageTitle: "Your servers" });
+}
+
+// the script that colours each server's dot and fills its player count
+// it asks /status.json every 10 seconds while the tab is visible
+function statusScript() {
+  return `<script>
+(function () {
+  var COLORS = ["green", "yellow", "orange", "red", "grey"];
+  var INTERVAL_MS = 10000;
+  var timer = null;
+  var busy = false;
+
+  // puts one status on one row, text only, never markup
+  function show(row, status) {
+    var color = COLORS.indexOf(status.color) === -1 ? "grey" : status.color;
+    var dot = row.querySelector("[data-status-dot]");
+    dot.className = "status-dot status-" + color;
+    dot.title = String(status.text);
+    row.querySelector("[data-status-text]").textContent = String(status.text);
+    var count = row.querySelector("[data-status-players]");
+    if (typeof status.players === "number") {
+      count.textContent = typeof status.maxPlayers === "number" ? status.players + " / " + status.maxPlayers : String(status.players);
+    } else {
+      count.textContent = "\u2014";
+    }
+  }
+
+  // every row at once, used when the gate itself cannot be asked
+  function showAll(text) {
+    document.querySelectorAll(".server-row").forEach(function (row) {
+      show(row, { color: "grey", text: text, players: null, maxPlayers: null });
+    });
+  }
+
+  // asks once, then plans the next ask
+  function poll() {
+    if (busy) return;
+    busy = true;
+    fetch("/status.json", { credentials: "same-origin", cache: "no-store" })
+      .then(function (res) { return res.ok ? res.json() : Promise.reject(new Error("status " + res.status)); })
+      .then(function (body) {
+        document.querySelectorAll(".server-row").forEach(function (row) {
+          var status = body.statuses && body.statuses[row.getAttribute("data-slug")];
+          if (status) show(row, status);
+        });
+      })
+      .catch(function () { showAll("Unknown, the gate did not answer"); })
+      .then(function () {
+        busy = false;
+        schedule();
+      });
+  }
+
+  // one timer at a time, none while the tab is hidden
+  function schedule() {
+    clearTimeout(timer);
+    if (!document.hidden) timer = setTimeout(poll, INTERVAL_MS);
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) clearTimeout(timer);
+    else poll();
+  });
+  poll();
+})();
+</script>`;
 }
 
 // section: the shared permissions matrix popup
