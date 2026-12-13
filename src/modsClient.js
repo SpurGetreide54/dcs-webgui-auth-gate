@@ -41,4 +41,58 @@ const disable = (instance, modId, requestedBy) => call("POST", `/admin/mods/serv
 const adopt = (instance, rel, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/adopt`, { rel, modId: modId || undefined, requestedBy });
 const deleteFromLibrary = (modId, version) => call("DELETE", `/admin/mods/library/${enc(modId)}${version ? `/${enc(version)}` : ""}`);
 
-module.exports = { listLibrary, serverState, enable, disable, adopt, deleteFromLibrary };
+// section: the install job
+
+const installStatus = () => call("GET", "/admin/mods/install");
+const installStart = (requestedBy) => call("POST", "/admin/mods/install", { requestedBy });
+const installAddPart = (fileName) => call("POST", "/admin/mods/install/part", { fileName });
+const installUpdate = (placements) => call("POST", "/admin/mods/install/update", { placements });
+const installRemovePart = (n) => call("POST", "/admin/mods/install/remove-part", { n });
+const installCommit = ({ modId, name, version, requestedBy }) => call("POST", "/admin/mods/install/commit", { modId, name, version, requestedBy });
+const installCancel = () => call("POST", "/admin/mods/install/cancel", {});
+const linkStatus = () => call("GET", "/admin/mods/install/link");
+const linkStart = (fields) => call("POST", "/admin/mods/install/link", fields);
+const linkCancel = () => call("POST", "/admin/mods/install/link/cancel", {});
+
+// sends one piece of an upload to the agent, answers { status, body } of the agent or an unreachable error
+// the piece is a buffer, the agent answers the new size and whether the file is complete
+async function uploadPiece({ name, offset, total, bytes }) {
+  if (!agentClient.isConfigured()) return { status: 503, body: { error: "The mission agent is not configured." } };
+  try {
+    const res = await agentClient.agentFetch(`/admin/mods/install/incoming/${enc(name)}?offset=${offset}&total=${total}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: bytes,
+      timeoutMs: agentClient.scaledTimeoutMs(bytes.length),
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    return { status: res.status, body: body || { error: `The mission agent answered ${res.status}.` } };
+  } catch (err) {
+    return { status: 502, body: { error: `The mission agent cannot be reached: ${err.message}` } };
+  }
+}
+
+module.exports = {
+  listLibrary,
+  serverState,
+  enable,
+  disable,
+  adopt,
+  deleteFromLibrary,
+  installStatus,
+  installStart,
+  installAddPart,
+  installUpdate,
+  installRemovePart,
+  installCommit,
+  installCancel,
+  linkStatus,
+  linkStart,
+  linkCancel,
+  uploadPiece,
+};

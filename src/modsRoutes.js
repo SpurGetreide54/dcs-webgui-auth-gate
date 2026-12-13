@@ -47,6 +47,110 @@ function register(app, { requireServerAccess }) {
     );
   }));
 
+  // section: installing a mod from archives, for accounts with the library permission
+  // see docs/Why.md#why-does-the-gate-relay-an-upload-in-pieces-and-keep-nothing
+
+  const INSTALL_URL = "/admin/mods/install";
+  // the largest piece the gate takes in one request, the proxy in front limits a request
+  const PIECE_LIMIT = "16mb";
+
+  // sends the user back to the install page, with a flash line for a failed agent call
+  function backToInstall(res, result, notice) {
+    if (!result.ok) flash.setFlash(res, { error: result.error });
+    else if (notice) flash.setFlash(res, { notice });
+    res.redirect(INSTALL_URL);
+  }
+
+  app.get(INSTALL_URL, libraryGuard, asyncHandler(async (req, res) => {
+    const [install, link, library] = await Promise.all([modsClient.installStatus(), modsClient.linkStatus(), modsClient.listLibrary()]);
+    const typed = typeof req.query.link === "string" ? req.query.link.slice(0, 2000) : "";
+    const first = install.ok && install.data.parts && install.data.parts[0];
+    const base = first ? (first.items[0] && first.items[0].source) || first.name.replace(/\.[^.]+$/, "") : "";
+    res.send(
+      modViews.installPage({
+        admin: req.admin,
+        install: install.ok ? install.data : null,
+        link: link.ok ? { ...link.data, link: typed } : { state: "idle", link: typed },
+        library: library.ok ? library.data : null,
+        suggested: idFromFolderName(base),
+        problem: install.ok ? null : install.error,
+        ...flash.readFlash(req, res),
+      })
+    );
+  }));
+
+  app.post(`${INSTALL_URL}/start`, libraryGuard, asyncHandler(async (req, res) => {
+    backToInstall(res, await modsClient.installStart(req.admin.username));
+  }));
+
+  // relays one piece of an upload to the agent, nothing is kept on the gate
+  app.put(`${INSTALL_URL}/upload`, libraryGuard, express.raw({ type: "*/*", limit: PIECE_LIMIT }), asyncHandler(async (req, res) => {
+    const name = req.query.name;
+    const offset = Number(req.query.offset);
+    const total = Number(req.query.total);
+    if (typeof name !== "string" || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(total) || total <= 0) {
+      return res.status(400).json({ error: "The upload request is not valid.", code: "bad-range" });
+    }
+    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const answer = await modsClient.uploadPiece({ name, offset, total, bytes });
+    res.status(answer.status).json(answer.body);
+  }));
+
+  // takes an uploaded archive into the install job
+  app.post(`${INSTALL_URL}/part`, libraryGuard, form, asyncHandler(async (req, res) => {
+    const fileName = req.body && req.body.fileName;
+    // case: no name, nothing to take in
+    if (typeof fileName !== "string") return backToInstall(res, { ok: false, error: "No archive was named." });
+    backToInstall(res, await modsClient.installAddPart(fileName));
+  }));
+
+  // starts a download from a link, the link stays in the address so a password question can show it again
+  app.post(`${INSTALL_URL}/link`, libraryGuard, form, asyncHandler(async (req, res) => {
+    const { link, user, password, file } = req.body || {};
+    const result = await modsClient.linkStart({ link, user: user || undefined, password: password || undefined, file: file || undefined });
+    if (!result.ok) flash.setFlash(res, { error: result.error });
+    res.redirect(`${INSTALL_URL}${typeof link === "string" ? `?link=${encodeURIComponent(link.slice(0, 2000))}` : ""}`);
+  }));
+
+  app.post(`${INSTALL_URL}/link/cancel`, libraryGuard, asyncHandler(async (req, res) => {
+    backToInstall(res, await modsClient.linkCancel());
+  }));
+
+  app.post(`${INSTALL_URL}/remove-part`, libraryGuard, form, asyncHandler(async (req, res) => {
+    backToInstall(res, await modsClient.installRemovePart(Number(req.body && req.body.n)));
+  }));
+
+  app.post(`${INSTALL_URL}/cancel`, libraryGuard, asyncHandler(async (req, res) => {
+    await modsClient.linkCancel();
+    backToInstall(res, await modsClient.installCancel(), "The install was cancelled.");
+  }));
+
+  // saves the review choices, and with the install button also puts the mod into the library
+  app.post(`${INSTALL_URL}/review`, libraryGuard, form, asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const status = await modsClient.installStatus();
+    if (!status.ok) return backToInstall(res, status);
+    const placements = [];
+    for (const part of status.data.parts || []) {
+      for (const item of part.items) placements.push({ part: part.n, index: item.index, destination: String(body[`dest-${part.n}-${item.index}`] ?? item.destination), drop: !body[`keep-${part.n}-${item.index}`] });
+      for (const loose of part.loose) {
+        const destination = String(body[`loose-${part.n}-${loose.index}`] ?? "").trim();
+        placements.push({ part: part.n, index: loose.index, loose: true, destination, drop: destination === "" });
+      }
+    }
+    const saved = await modsClient.installUpdate(placements);
+    if (!saved.ok || body.action !== "install") return backToInstall(res, saved, "The choices are saved.");
+    const modId = typeof body.mod_id === "string" ? body.mod_id.trim() : "";
+    const version = typeof body.version === "string" ? body.version.trim() : "";
+    // case: an id or a version the library does not take
+    if (!isId(modId) || !isId(version)) return backToInstall(res, { ok: false, error: "The mod id and the version may hold letters, digits, dot, dash and underscore, and start with a letter or digit." });
+    const done = await modsClient.installCommit({ modId, name: typeof body.name === "string" ? body.name : "", version, requestedBy: req.admin.username });
+    if (!done.ok) return backToInstall(res, done);
+    console.log(`mods: ${req.admin.username} installed ${modId} version ${version}`);
+    flash.setFlash(res, { notice: `${modId} version ${version} is in the library. Assign it to servers below.` });
+    res.redirect("/admin/mods");
+  }));
+
   // saves which servers may use a mod, switching it off where it loses access
   app.post("/admin/mods/:modId/assign", libraryGuard, form, asyncHandler(async (req, res) => {
     const modId = req.params.modId;

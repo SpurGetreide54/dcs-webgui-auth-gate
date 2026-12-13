@@ -301,6 +301,11 @@ ul.server-list li.server-row {
 }
 .inline-form button, .restart-hint button { white-space: nowrap; }
 .mod-actions { white-space: nowrap; }
+/* the install page: upload and link side by side, review tables with wide destination fields */
+.install-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.install-form { max-width: none; }
+.install-form progress { width: 100%; }
+#review-form table input[type=text] { width: 100%; min-width: 16rem; }
 .state-line { display: flex; align-items: center; gap: 0.6rem; margin: 0; }
 /* the state on the left, the restart button on the right */
 .mods-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 0.5rem 0 1rem; }

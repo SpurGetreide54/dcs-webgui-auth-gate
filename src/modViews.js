@@ -73,6 +73,7 @@ function modLibraryPage({ admin, library, problem, servers, assignments, error, 
     "Mod library — DCS Control Panel",
     `${flashLines({ error, notice })}
 <p class="hint">${escapeHtml(CODE_WARNING)}</p>
+<form method="get" action="/admin/mods/install" class="inline-form"><button type="submit">Install a mod</button></form>
 ${body}`,
     { admin, active: "mods", pageTitle: "Mod library" }
   );
@@ -168,4 +169,227 @@ ${body}`,
   );
 }
 
-module.exports = { modLibraryPage, serverModsPage };
+// section: the install page
+
+// the states of the install job in which work goes on and the page reloads itself
+const BUSY_INSTALL_STATES = ["unpacking", "committing"];
+const BUSY_LINK_STATES = ["downloading", "working", "needs-login"];
+
+// the script that sends a chosen archive in pieces, the gate keeps nothing and relays each piece
+// a piece the agent did not expect is sent again from where the agent says its file ends
+function uploadScript() {
+  return `<script>
+(function () {
+  var PIECE = 8 * 1024 * 1024;
+  var form = document.getElementById("upload-form");
+  if (!form) return;
+  var input = document.getElementById("archive-file");
+  var button = document.getElementById("upload-button");
+  var bar = document.getElementById("upload-progress");
+  var note = document.getElementById("upload-note");
+
+  // shows one line of text, never markup
+  function say(text) {
+    note.textContent = text;
+  }
+
+  // sends one piece and answers the agent's reply, with a few tries on a wrong offset
+  async function sendPiece(file, offset) {
+    var end = Math.min(offset + PIECE, file.size);
+    var url = "/admin/mods/install/upload?name=" + encodeURIComponent(file.name) + "&offset=" + offset + "&total=" + file.size;
+    var res = await fetch(url, { method: "PUT", body: file.slice(offset, end), credentials: "same-origin" });
+    var data = {};
+    try { data = await res.json(); } catch (e) { data = {}; }
+    return { status: res.status, data: data };
+  }
+
+  // sends the whole file, then tells the install job to take it
+  async function upload(file) {
+    var offset = 0;
+    var retries = 0;
+    bar.max = file.size;
+    while (offset < file.size) {
+      var answer = await sendPiece(file, offset);
+      // case: the agent has a different length, go on from there
+      if (answer.status === 409 && answer.data.code === "bad-offset" && typeof answer.data.size === "number" && retries < 3) {
+        retries += 1;
+        offset = answer.data.size;
+        continue;
+      }
+      if (answer.status < 200 || answer.status >= 300) throw new Error(answer.data.error || "The upload failed.");
+      retries = 0;
+      offset = answer.data.size;
+      bar.value = offset;
+      say(Math.round((offset / file.size) * 100) + " %");
+    }
+    var body = "fileName=" + encodeURIComponent(file.name);
+    await fetch("/admin/mods/install/part", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body, credentials: "same-origin" });
+    location.href = "/admin/mods/install";
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var file = input.files[0];
+    if (!file) return say("Choose an archive first.");
+    button.disabled = true;
+    input.disabled = true;
+    say("Starting…");
+    upload(file).catch(function (err) {
+      say(String(err.message || err));
+      button.disabled = false;
+      input.disabled = false;
+    });
+  });
+})();
+</script>`;
+}
+
+// the forms that bring an archive into the install, by upload or by link
+function addArchiveForms(link) {
+  return `<div class="install-add">
+  <form id="upload-form" class="install-form">
+    <h3>Upload from this computer</h3>
+    <input type="file" id="archive-file" accept=".zip,.7z,.rar" aria-label="Mod archive">
+    <button type="submit" id="upload-button">Upload</button>
+    <progress id="upload-progress" value="0" max="1"></progress>
+    <p class="hint" id="upload-note"></p>
+  </form>
+  ${linkForm(link)}
+</div>
+${uploadScript()}`;
+}
+
+// the form for a link and whatever the link asked for last
+function linkForm(link) {
+  const state = link && link.state;
+  // case: the link is being fetched, the page shows the progress and reloads
+  if (state === "downloading") {
+    const percent = link.total ? Math.round((link.received / link.total) * 100) : 0;
+    return `<div class="install-form"><h3>Download from a link</h3>
+    <progress value="${Number(link.received) || 0}" max="${Number(link.total) || 1}"></progress> ${percent} %
+    <form method="post" action="/admin/mods/install/link/cancel"><button type="submit">Cancel the download</button></form></div>`;
+  }
+  // case: the user has to log in at Nextcloud in a new tab
+  if (state === "needs-login") {
+    return `<div class="install-form"><h3>Download from a link</h3>
+    <p>This link needs a login. <a href="${escapeHtml(link.loginUrl)}" target="_blank" rel="noopener noreferrer">Log in at Nextcloud</a> in the new tab and confirm the connection, then come back. This page goes on by itself.</p>
+    <form method="post" action="/admin/mods/install/link/cancel"><button type="submit">Cancel</button></form></div>`;
+  }
+  if (state === "working") {
+    return `<div class="install-form"><h3>Download from a link</h3><p>Working…</p>
+    <form method="post" action="/admin/mods/install/link/cancel"><button type="submit">Cancel</button></form></div>`;
+  }
+  // case: the link asked for a password or a choice, so the page asks it again with the link kept
+  const keep = link && link.link ? link.link : "";
+  const wantsPassword = state === "needs" && link.needs === "password";
+  const choices = state === "needs" && link.needs === "choice" ? link.choices || [] : null;
+  const failure = state === "failed" ? `<p class="error">${escapeHtml(link.error || "The link could not be fetched.")}</p>` : "";
+  const choiceBox = choices
+    ? `<fieldset><legend>The link holds several archives, choose one</legend>${choices
+        .map((c, i) => `<label><input type="radio" name="file" value="${escapeHtml(c)}" ${i === 0 ? "checked" : ""}> ${escapeHtml(c)}</label>`)
+        .join("")}</fieldset>`
+    : "";
+  const passwordBox = wantsPassword
+    ? `<p>The link needs a password.</p><label>User name (leave empty for a Nextcloud share) <input type="text" name="user" autocomplete="off"></label>
+       <label>Password <input type="password" name="password" autocomplete="off"></label>`
+    : "";
+  return `<form method="post" action="/admin/mods/install/link" class="install-form">
+    <h3>Download from a link</h3>
+    ${failure}
+    <label>Link <input type="text" inputmode="url" name="link" value="${escapeHtml(keep)}" placeholder="https://…" required maxlength="2000"></label>
+    ${passwordBox}${choiceBox}
+    <p class="hint">A Nextcloud link, with or without a password or login, or a direct https link to a zip, 7z or rar file.</p>
+    <button type="submit">${choices ? "Download the chosen archive" : "Download"}</button>
+  </form>`;
+}
+
+// the review of what the archives hold, with the places to change and the mod's name and version
+function reviewForm(install, library, suggested) {
+  const parts = install.parts
+    .map((part) => {
+      const items = part.items
+        .map(
+          (item) => `<tr>
+        <td><input type="checkbox" name="keep-${part.n}-${item.index}" ${item.drop ? "" : "checked"} aria-label="Install ${escapeHtml(item.source || part.name)}"></td>
+        <td>${escapeHtml(item.source || "(the files of the archive)")}</td>
+        <td>${escapeHtml(item.kind)}</td>
+        <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(item.destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${item.guessed ? ' <span class="hint">guessed</span>' : ""}</td>
+      </tr>`
+        )
+        .join("");
+      const loose = part.loose
+        .map(
+          (l) => `<tr>
+        <td>${escapeHtml(l.source)}</td>
+        <td><input type="text" name="loose-${part.n}-${l.index}" value="${escapeHtml(l.destination)}" maxlength="300" placeholder="leave empty to skip" aria-label="Destination of ${escapeHtml(l.source)}"></td>
+      </tr>`
+        )
+        .join("");
+      return `<section class="mod-card">
+  <h3>${escapeHtml(part.name)}</h3>
+  ${part.wrappers.length ? `<p class="hint">Folders around the content, taken away: ${escapeHtml(part.wrappers.join(" / "))}</p>` : ""}
+  ${items ? `<table><thead><tr><th></th><th>In the archive</th><th>Kind</th><th>Goes to (in the server folder)</th></tr></thead><tbody>${items}</tbody></table>` : "<p>Nothing in this archive could be placed by itself.</p>"}
+  ${loose ? `<h4>Not placed</h4><p class="hint">Files and folders without a known place. Give one a destination to install it, or leave it empty.</p><table><thead><tr><th>In the archive</th><th>Goes to</th></tr></thead><tbody>${loose}</tbody></table>` : ""}
+  ${part.forbidden.length ? `<p class="error">Never installed, these folders are not allowed in a mod: ${escapeHtml(part.forbidden.join(", "))}</p>` : ""}
+</section>`;
+    })
+    .join("");
+  const ids = (library ? library.mods : []).map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+  return `<form method="post" action="/admin/mods/install/review" class="install-form" id="review-form">
+  ${parts}
+  <h3>Put it into the library</h3>
+  <label>Mod id <input type="text" name="mod_id" value="${escapeHtml(suggested)}" list="existing-mods" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}"></label>
+  <datalist id="existing-mods">${ids}</datalist>
+  <label>Name shown <input type="text" name="name" maxlength="100" placeholder="same as the id"></label>
+  <label>Version <input type="text" name="version" value="1" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}"></label>
+  <p class="hint">An id that is in the library already adds a new version to that mod, and its name stays. A version is never overwritten.</p>
+  <button type="submit" name="action" value="install">Install</button>
+  <button type="submit" name="action" value="save">Save the choices</button>
+</form>`;
+}
+
+// the install page: start, add archives, review, finish
+// install is the agent's job status, link is the agent's link status, library may be null
+function installPage({ admin, install, link, library, suggested, problem, error, notice }) {
+  const state = install ? install.state : "idle";
+  const busy = BUSY_INSTALL_STATES.includes(state) || (link && BUSY_LINK_STATES.includes(link.state));
+  const open = ["waiting", "review", "unpacking", "committing"].includes(state);
+  let body;
+  // case: the agent cannot be asked
+  if (problem) body = problemBox(problem);
+  // case: no install is open
+  else if (!open) {
+    body = `${install && install.result ? `<p>${escapeHtml(install.result)}</p>` : ""}${install && install.lastError ? `<p class="error">${escapeHtml(install.lastError)}</p>` : ""}
+<form method="post" action="/admin/mods/install/start">
+  <p>An install takes one or more archives, shows what they hold, and puts them into the library as one version of one mod. Only one install can be open at a time.</p>
+  <button type="submit">Start an install</button>
+</form>`;
+  } else {
+    const errorLine = install.lastError ? `<p class="error">${escapeHtml(install.lastError)}</p>` : "";
+    const unpacking = state === "unpacking" ? "<p>Unpacking the archive…</p>" : state === "committing" ? "<p>Putting the mod into the library…</p>" : "";
+    const parts = install.parts.length
+      ? `<h3>Archives in this install</h3><ul>${install.parts
+          .map(
+            (p) => `<li>${escapeHtml(p.name)} <form method="post" action="/admin/mods/install/remove-part" class="inline-form"><input type="hidden" name="n" value="${p.n}"><button type="submit">Remove</button></form></li>`
+          )
+          .join("")}</ul>`
+      : "";
+    body = `${errorLine}${unpacking}
+${state === "review" ? reviewForm(install, library, suggested) : ""}
+${parts}
+${state === "waiting" || state === "review" ? `<h3>${state === "review" ? "Add another archive to this mod" : "Add an archive"}</h3>${addArchiveForms(link)}` : ""}
+<form method="post" action="/admin/mods/install/cancel"><button type="submit" class="destructive">Cancel the install</button></form>`;
+  }
+
+  return layout(
+    "Install a mod — DCS Control Panel",
+    `${busy ? "<script>setTimeout(function () { location.reload(); }, 2000);</script>" : ""}
+${flashLines({ error, notice })}
+<p class="hint">${escapeHtml(CODE_WARNING)}</p>
+<p><a href="/admin/mods">Back to the mod library</a></p>
+${body}`,
+    { admin, active: "mods", pageTitle: "Install a mod" }
+  );
+}
+
+module.exports = { modLibraryPage, serverModsPage, installPage };

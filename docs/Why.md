@@ -2140,3 +2140,14 @@ never shows it to the gate, and revokes it as soon as the download ends,
 fails, is cancelled, or waits too long for a choice.<br>The login and polling
 addresses must belong to the same server as the link, so a wrong answer cannot
 send the agent to another host.
+
+## Why does the gate relay an upload in pieces and keep nothing?
+
+A mod archive can be gigabytes, and the reverse proxy in front of the gate
+limits one request to 250 MB.<br>So the browser cuts the file into pieces of
+8 MB and sends them one after the other. The gate passes each piece on to the
+agent at once and writes nothing to its own disk, because the gate runs on a
+small Linux VM and the files belong on the DCS host.<br>Every piece says where
+it starts. When the agent's file is at another length, the agent answers with
+its length and the browser goes on from there, so a lost piece or a dropped
+connection does not restart a big upload.
