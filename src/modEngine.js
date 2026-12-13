@@ -519,8 +519,10 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
       const stat = await lstatOrNull(target);
       // case: nothing there, a link, or already ours
       if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || ownedPaths(state).has(rel)) return fail("not-hand-installed", `${rel} is not a hand-installed folder.`);
-      // case: the library has this version already
-      if (await lstatOrNull(versionDir(id, version))) return fail("exists", `The library has ${id} version ${version} already, pick another name.`);
+      // case: the library has this mod already, most likely the same one moved before
+      if (await lstatOrNull(modDir(id))) {
+        return fail("exists", `The library already has a mod called ${id}. If it is the same mod, a library admin can assign it to this server instead. Otherwise pick another name.`);
+      }
       // case: this server already runs a mod of this id
       if (state.enabled[id]) return fail("exists", `${id} is on for this server already, pick another name.`);
 

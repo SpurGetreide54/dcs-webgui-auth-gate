@@ -240,6 +240,7 @@ test("adopting refuses a bad path, a link, our own mod and an id that is taken",
   fs.mkdirSync(path.join(instanceDir, "Mods", "tech", "alpha"), { recursive: true });
   const taken = await engine.adopt(args({ rel: "Mods/tech/alpha" }));
   assert.equal(taken.code, "exists");
+  assert.match(taken.error, /already has a mod called alpha/);
   assert.equal(exists(path.join(instanceDir, "Mods", "tech", "alpha")), true, "the folder is still there");
   assert.equal(exists(path.join(root, "_mod-library", "alpha", "versions", "1")), true, "the other mod is untouched");
 });
