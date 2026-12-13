@@ -48,7 +48,7 @@
   Local interface the agent listens on. Optional, defaults to "" (bind
   every interface). Pass the address of the interface reachable from the
   auth-gate VM to narrow it, e.g. a hypervisor-internal virtual switch
-  address. A re-run keeps the address of the
+  address. Must be an IP address. A re-run keeps the address of the
   installed service, pass "" to bind every interface again.
 
 .PARAMETER AuthGateAddress
@@ -127,6 +127,53 @@ function Read-InstalledEnv {
     return ConvertFrom-EnvLines -Lines $lines
 }
 
+# lists what is wrong with a bind address, empty when it looks fine, throws when it is no ip
+function Get-BindAddressProblems {
+    param([string]$Address, [string[]]$LocalAddresses)
+    # branch: empty binds every interface
+    if (-not $Address) { return @("an empty address binds every interface") }
+
+    # the agent hands the text to listen, so only an ip is accepted, a scope id is cut off
+    $bare = $Address -replace "%.*$", ""
+    $ip = $null
+    $isIp = if ($bare.Contains(":")) {
+        [System.Net.IPAddress]::TryParse($bare, [ref]$ip)
+    } else {
+        ($bare -match "^\d{1,3}(\.\d{1,3}){3}$") -and [System.Net.IPAddress]::TryParse($bare, [ref]$ip)
+    }
+    if (-not $isIp) {
+        throw "AgentBindAddress '$Address' is not an IP address. Pass one, or `"`" to bind every interface."
+    }
+
+    # branch: wildcard, same as empty
+    if ($ip.Equals([System.Net.IPAddress]::Any) -or $ip.Equals([System.Net.IPAddress]::IPv6Any)) {
+        return @("$Address binds every interface")
+    }
+    # branch: loopback, only this host can connect
+    if ([System.Net.IPAddress]::IsLoopback($ip)) {
+        return @("$Address is a loopback address, only this host can reach the agent, the auth gate cannot")
+    }
+
+    $problems = @()
+    # branch: address that no interface of this host has
+    $local = @($LocalAddresses | ForEach-Object { ($_ -replace "%.*$", "").ToLowerInvariant() })
+    if ($local -notcontains $ip.ToString().ToLowerInvariant()) {
+        $problems += "$Address is not an address of this host, the service will not start until it exists"
+    }
+    # branch: address outside the private ranges
+    $b = $ip.GetAddressBytes()
+    if ($ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+        $private = ($b[0] -eq 10) -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or
+            ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254)
+    } else {
+        $private = $ip.IsIPv6LinkLocal -or (($b[0] -band 0xFE) -eq 0xFC)
+    }
+    if (-not $private) {
+        $problems += "$Address is outside the private address ranges, the agent may face the internet"
+    }
+    return $problems
+}
+
 # ---- reuse what the installed service holds ----
 
 $InstalledEnv = Read-InstalledEnv -Name $ServiceName
@@ -183,8 +230,12 @@ if (-not (Get-ChildItem -Path $DcsSavedGamesRoot -Directory -ErrorAction Silentl
 }
 # same non-blocking-hint style, see
 # docs/Why.md#why-are-bind-address-and-firewall-remote-address-two-separate-install-params
-if (-not $AgentBindAddress -or -not $AuthGateAddress) {
-    Write-Host "==> Warning: -AgentBindAddress and/or -AuthGateAddress not set. The agent is reachable from any source on any interface until both are passed."
+$localAddresses = @(Get-NetIPAddress -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
+foreach ($problem in (Get-BindAddressProblems -Address $AgentBindAddress -LocalAddresses $localAddresses)) {
+    Write-Host "==> Warning: AgentBindAddress: $problem. See docs/Why.md#why-are-bind-address-and-firewall-remote-address-two-separate-install-params"
+}
+if (-not $AuthGateAddress) {
+    Write-Host "==> Warning: -AuthGateAddress not set. The agent is reachable from any source until it is passed."
 }
 
 Write-Host "==> Creating install directory $InstallDir"

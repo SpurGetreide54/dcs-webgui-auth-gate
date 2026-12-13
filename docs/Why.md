@@ -1442,6 +1442,17 @@ install, matching this script's existing `-DcsSavedGamesRoot`
 precedent: an unattended re-install must not start failing just
 because these two optional flags weren't repeated.
 
+The installer judges the bind address it will write, whether passed or
+reused from the installed service. The agent hands the text straight
+to `listen`, and only an empty value means every interface, so the
+installer warns about every value that acts the same or breaks the
+setup:<br>`0.0.0.0` and `::` bind every interface, a loopback address
+cannot be reached from the auth-gate VM, an address that no local
+interface has stops the service from starting, and one outside the
+private ranges may face the internet.<br>A value that is not an IP
+address stops the script, because the agent would pass a hostname to
+DNS. All other cases stay warnings, as above.
+
 ## Why does install.ps1 only update a firewall rule's scope when AuthGateAddress is passed?
 
 Re-running this script for an unrelated reason (a new NSSM version, a
