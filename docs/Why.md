@@ -2151,3 +2151,17 @@ small Linux VM and the files belong on the DCS host.<br>Every piece says where
 it starts. When the agent's file is at another length, the agent answers with
 its length and the browser goes on from there, so a lost piece or a dropped
 connection does not restart a big upload.
+
+## Why is 7-Zip shipped with the agent and kept in InstallDir?
+
+The agent unpacks zip, 7z and rar archives, and a Windows host has no tool
+that reads all three.<br>The release zip carries `7z.exe` and `7z.dll` from the
+official 7-Zip release, and `install.ps1` refuses to copy them unless both match
+the SHA-256 values pinned in the script, the same way it treats `nssm.exe`. The
+agent has no fallback download, because the installer of 7-Zip itself needs a
+7-Zip to be opened.<br>The files go to `InstallDir\7zip`, not into a release
+slot, because self-update replaces the slot's contents and would leave the new
+slot without them. The installer sets `SEVEN_ZIP_PATH` to that file, so the
+agent does not guess where it is.<br>An agent that was installed before this
+needs `install.ps1` run once more, the same step as for any other change to the
+service's settings.

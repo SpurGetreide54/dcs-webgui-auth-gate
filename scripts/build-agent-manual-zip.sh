@@ -39,6 +39,8 @@ cp "$AGENT_EXE" "$BUILD_DIR/agent.exe"
 cp "$ROOT_DIR/scripts/windows/install.ps1" "$BUILD_DIR/"
 cp "$ROOT_DIR/scripts/windows/uninstall.ps1" "$BUILD_DIR/"
 cp "$ROOT_DIR/scripts/windows/nssm.exe" "$BUILD_DIR/"
+# 7-Zip for unpacking mod archives, install.ps1 checks it against pinned hashes
+cp -R "$ROOT_DIR/scripts/windows/7zip" "$BUILD_DIR/7zip"
 cp "$ROOT_DIR/VERSION" "$BUILD_DIR/"
 cp "$ROOT_DIR/DISCLAIMER" "$BUILD_DIR/"
 cp "$ROOT_DIR/LICENSE" "$BUILD_DIR/"

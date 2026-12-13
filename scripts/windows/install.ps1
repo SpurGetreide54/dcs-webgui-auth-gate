@@ -66,6 +66,12 @@
   to nssm.exe sitting next to this script, the release zip ships one
   there (see scripts/windows/nssm.exe in the repo).
 
+.PARAMETER SevenZipSourceDir
+  Folder holding the vendored 7-Zip files (7z.exe, 7z.dll, License.txt) the
+  agent needs to unpack mod archives. Defaults to the 7zip folder next to
+  this script, the release zip ships one there (see scripts/windows/7zip in
+  the repo). Both programs must match the pinned SHA-256 values.
+
 .EXAMPLE
   .\install.ps1
 
@@ -86,6 +92,7 @@ param(
     [string]$AuthGateAddress = "",
     [string]$AgentExePath = "$PSScriptRoot\agent.exe",
     [string]$NssmSourcePath = "$PSScriptRoot\nssm.exe",
+    [string]$SevenZipSourceDir = "$PSScriptRoot\7zip",
     [string]$InstallDir = "C:\Program Files\dcs-webgui-agent",
     [string]$ServiceName = "DcsWebguiAgent"
 )
@@ -178,7 +185,7 @@ function Get-BindAddressProblems {
 
 $InstalledEnv = Read-InstalledEnv -Name $ServiceName
 # the names this script writes itself, everything else in the table is carried over
-$PinnedEnvNames = @("MISSION_AGENT_TOKEN_FILE", "AGENT_LOG_FILE", "AGENT_KEY_STATE_FILE")
+$PinnedEnvNames = @("MISSION_AGENT_TOKEN_FILE", "AGENT_LOG_FILE", "AGENT_KEY_STATE_FILE", "SEVEN_ZIP_PATH")
 $KnownEnvNames = @("DCS_SAVED_GAMES_ROOT", "AGENT_PORT", "AGENT_BIND_ADDRESS", "MISSION_AGENT_TOKEN")
 $ReusedNotes = @()
 $ReusedOtherNames = @()
@@ -328,6 +335,34 @@ if (-not (Test-Path $NssmExePath)) {
     }
 }
 
+# 7-Zip 26.06 from the official release, both files verified once
+# see docs/Why.md#why-is-7-zip-shipped-with-the-agent-and-kept-in-installdir
+$SevenZipExeSha256 = "DC0493429FE28136FCB177A0E77C9875CBB3B0BFF5F2F8EEBA4DF302E98CEF76"
+$SevenZipDllSha256 = "500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E"
+$SevenZipDir = "$InstallDir\7zip"
+$SevenZipExePath = "$SevenZipDir\7z.exe"
+
+# copies the vendored 7-Zip next to the agent, never into a release slot that self-update replaces
+$sevenZipFiles = @("7z.exe", "7z.dll", "License.txt")
+$sevenZipSourceOk = (Test-Path "$SevenZipSourceDir\7z.exe") -and (Test-Path "$SevenZipSourceDir\7z.dll")
+if ($sevenZipSourceOk) {
+    # branch: a file that does not match its pinned hash is refused, not skipped
+    if ((Get-FileHash -Path "$SevenZipSourceDir\7z.exe" -Algorithm SHA256).Hash -ne $SevenZipExeSha256) {
+        throw "7z.exe in $SevenZipSourceDir does not match the pinned checksum. Refusing to install a changed binary."
+    }
+    if ((Get-FileHash -Path "$SevenZipSourceDir\7z.dll" -Algorithm SHA256).Hash -ne $SevenZipDllSha256) {
+        throw "7z.dll in $SevenZipSourceDir does not match the pinned checksum. Refusing to install a changed binary."
+    }
+    Write-Host "==> Copying 7-Zip into $SevenZipDir"
+    New-Item -ItemType Directory -Force -Path $SevenZipDir | Out-Null
+    foreach ($name in $sevenZipFiles) {
+        if (Test-Path "$SevenZipSourceDir\$name") { Copy-Item -Path "$SevenZipSourceDir\$name" -Destination "$SevenZipDir\$name" -Force }
+    }
+} elseif (-not (Test-Path $SevenZipExePath)) {
+    # branch: no 7-Zip here and none installed earlier, mods cannot be unpacked
+    Write-Host "==> Warning: no 7-Zip found in $SevenZipSourceDir. Mod archives cannot be installed until the release zip's 7zip folder sits next to this script and the script runs again."
+}
+
 # idempotent reinstall, tear down any prior registration first
 $existingService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($existingService) {
@@ -360,6 +395,10 @@ if ($MissionAgentToken) {
 }
 if ($AgentBindAddress) {
     $envLines += "AGENT_BIND_ADDRESS=$AgentBindAddress"
+}
+# the agent finds 7-Zip through this path, set only when the program is there
+if (Test-Path $SevenZipExePath) {
+    $envLines += "SEVEN_ZIP_PATH=$SevenZipExePath"
 }
 & $NssmExePath set $ServiceName AppEnvironmentExtra ($envLines -join "`n")
 

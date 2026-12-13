@@ -4,8 +4,6 @@
 // see docs/Why.md#why-does-the-agent-run-7-zip-as-a-program-and-check-the-list-first
 
 const { execFile } = require("node:child_process");
-const fsSync = require("node:fs");
-const path = require("node:path");
 
 // section: constants
 
@@ -19,12 +17,10 @@ const LIST_MAX_BUFFER = 128 * 1024 * 1024;
 
 // section: finding the program
 
-// where 7-Zip is: the setting, then next to the agent program, then the path
+// where 7-Zip is: the setting the installer writes, then the path
 // SEVEN_ZIP_PATH is read at call time so tests and the installer can set it
 function resolveSevenZip() {
   if (process.env.SEVEN_ZIP_PATH) return process.env.SEVEN_ZIP_PATH;
-  const beside = path.join(path.dirname(process.execPath), "7z.exe");
-  if (process.platform === "win32" && fsSync.existsSync(beside)) return beside;
   return process.platform === "win32" ? "7z.exe" : "7z";
 }
 
