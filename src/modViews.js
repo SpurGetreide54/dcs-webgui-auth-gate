@@ -83,6 +83,7 @@ ${body}`,
 // the mods of one server: assigned ones with their switch, and folders put there by hand
 // mods are the assigned library mods with .on set to the running version or null
 function serverModsPage({ admin, server, mods, missing, handInstalled, problem, error, notice }) {
+  const libraryLink = admin.can_manage_mod_library ? ' <a href="/admin/mods">Open the mod library</a> to assign mods to servers.' : "";
   const slug = encodeURIComponent(server.slug);
 
   const rows = mods
@@ -109,7 +110,7 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, problem, 
         <td>${escapeHtml(mod.name)}</td>
         <td>${status}</td>
         <td class="mod-actions">${picker}${off}
-          <form method="post" action="/s/${slug}/mods/remove" class="inline-form">
+          <form method="post" action="/s/${slug}/mods/remove" class="inline-form" onsubmit="return confirm(${escapeHtml(JSON.stringify(`Remove ${mod.name} from this server? It is switched off here and stays in the library. Only a library admin can assign it to this server again.`))})">
             <input type="hidden" name="mod_id" value="${escapeHtml(mod.id)}">
             <button type="submit" class="destructive">Remove from this server</button>
           </form>
@@ -139,7 +140,7 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, problem, 
     ? problemBox(problem)
     : `<table>
   <thead><tr><th>Mod</th><th>State</th><th></th></tr></thead>
-  <tbody>${rows}${missingRows || ""}${rows || missingRows ? "" : '<tr><td colspan="3">No mod is assigned to this server. A library admin assigns mods.</td></tr>'}</tbody>
+  <tbody>${rows}${missingRows || ""}${rows || missingRows ? "" : '<tr><td colspan="3">No mod is assigned to this server. A library admin assigns mods.${libraryLink}</td></tr>'}</tbody>
 </table>
 ${
   handInstalled.length
@@ -153,6 +154,7 @@ ${
     `Mods — ${server.name}`,
     `${flashLines({ error, notice })}
 <p class="hint">${escapeHtml(CODE_WARNING)} A change applies to the files at once and reaches the running server after its next restart.</p>
+${admin.can_manage_mod_library && !problem ? '<p class="hint">A mod that is not listed here is not assigned to this server. <a href="/admin/mods">Assign it in the mod library.</a></p>' : ""}
 ${body}`,
     { admin, active: "dashboard", pageTitle: `Mods — ${server.name}` }
   );

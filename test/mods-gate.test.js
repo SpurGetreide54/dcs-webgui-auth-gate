@@ -183,8 +183,11 @@ test("remove switches a mod off and unassigns it", async () => {
   addVersion("rmmod", "1", { "Mods/tech/Rm/a.lua": "a" });
   await postForm("/admin/mods/rmmod/assign", { server: String(serverId("one")) }, lib.cookie);
   await postForm("/s/one/mods/enable", { mod_id: "rmmod", version: "1" }, holder.cookie);
+  // the page asks before it removes
+  assert.match(await (await get("/s/one/mods", holder.cookie)).text(), /onsubmit="return confirm\(/);
   const out = await postForm("/s/one/mods/remove", { mod_id: "rmmod" }, holder.cookie);
-  assert.match(out.text, /rmmod was removed/);
+  assert.match(out.text, /rmmod was switched off and removed from this server/);
+  assert.match(out.text, /still in the library/);
   assert.equal(fs.existsSync(linkPath("Inst_One", "Mods", "tech", "Rm")), false);
   assert.equal(modsDb.getAssignedModIds(serverId("one")).includes("rmmod"), false);
 });

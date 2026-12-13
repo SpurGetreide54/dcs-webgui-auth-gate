@@ -183,7 +183,7 @@ function register(app, { requireServerAccess }) {
       return res.redirect(modsUrl(req));
     }
     modsDb.setAssigned(req.dcsServer.id, modId, false);
-    flash.setFlash(res, { notice: `${modId} was removed from this server.` });
+    flash.setFlash(res, { notice: `${modId} was switched off and removed from this server. It is still in the library, a library admin can assign it again.` });
     res.redirect(modsUrl(req));
   }));
 
