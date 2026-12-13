@@ -451,6 +451,35 @@ right release regardless of publish order, without depending on a
 maintainer remembering to mark the key-state release as a
 pre-release.
 
+## Why do update channels use a signed record instead of the version suffix?
+
+GitHub only marks a release as pre-release or latest, and the check
+(`fetchLatestVersionRelease`) takes the newest release without
+looking at its tier.<br>Reading the tier from the version suffix does
+not fit either: `1.7.1-alpha` outranks `1.7.0-beta` by SemVer, and
+moving a version from alpha to beta would mean a new build with a new
+suffix, so what ships is not what was tested.
+
+A small record under the fixed release tag `channels` maps each tier
+to a version: `{ sequence, signed_at, channels: { alpha, beta, stable } }`,
+signed with the same key as `signed_updates.json`.<br>Promoting a
+version is one signed edit of that record, with no rebuild, so the
+artifact that was tested on alpha is the one that reaches beta.<br>The
+version string stays as built, so a gate on the beta channel can run
+`1.7.1-alpha`.
+
+A channel takes its own tier and every more mature one, newest
+first.<br>Without that, a gate on beta would never see a release that
+went to stable.<br>The `sequence` only rises, and a record with a lower
+one than the highest seen is refused, so an old record cannot be
+replayed.
+
+The record sits on its own release, like the key-state record, and
+that release has no `signed_updates.json`, so gates from before
+channels skip it.<br>Those gates take the newest release, which makes
+them follow alpha.<br>Never tick GitHub's pre-release box on a version
+release: those gates skip such a release and would stop updating.
+
 ## Why does checkForUpdate re-throw its own errors?
 
 `checkForUpdate` only ever updates `update_state` for display, never

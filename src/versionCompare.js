@@ -48,4 +48,14 @@ function isVersionGreater(a, b) {
   return comparePrerelease(va.prerelease, vb.prerelease) > 0;
 }
 
-module.exports = { isVersionGreater };
+// true if the text is a version this module can compare
+function isValidVersion(version) {
+  try {
+    parseVersion(version);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { isVersionGreater, isValidVersion };
