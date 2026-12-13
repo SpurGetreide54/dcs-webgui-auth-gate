@@ -30,6 +30,13 @@ function makeManager({ processes = [], answers = {}, port = 8088, restartStatus 
 
 const players = (n) => ({ players: { all: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, { id: i + 1 }])) } });
 
+// the answers a real dcs server gave in the check on 2026-12-13
+test("the real answer shapes give the right count and limit", () => {
+  const players = { players: { banned: {}, all: { 1: { ping: 0, id: 1, name: "Server", started: true } } }, server_id: 1 };
+  assert.equal(countPlayers(players), 0);
+  assert.equal(readMaxPlayers({ settings: { maxPlayers: "30", port: 10309 }, ip: "168.119.4.188" }), 30);
+});
+
 test("countPlayers leaves out the server itself and never goes below zero", () => {
   assert.equal(countPlayers(players(4)), 3);
   assert.equal(countPlayers(players(1)), 0);
@@ -41,7 +48,11 @@ test("countPlayers leaves out the server itself and never goes below zero", () =
 
 test("readMaxPlayers needs a positive whole number", () => {
   assert.equal(readMaxPlayers({ settings: { maxPlayers: 16 } }), 16);
-  assert.equal(readMaxPlayers({ settings: { maxPlayers: "16" } }), null);
+  // a real server sends the limit as a string
+  assert.equal(readMaxPlayers({ settings: { maxPlayers: "30" } }), 30);
+  assert.equal(readMaxPlayers({ settings: { maxPlayers: " 8 " } }), 8);
+  assert.equal(readMaxPlayers({ settings: { maxPlayers: "many" } }), null);
+  assert.equal(readMaxPlayers({ settings: { maxPlayers: "0" } }), null);
   assert.equal(readMaxPlayers({ settings: { maxPlayers: 0 } }), null);
   assert.equal(readMaxPlayers(null), null);
 });

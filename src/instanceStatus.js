@@ -40,8 +40,10 @@ function countPlayers(body) {
 }
 
 // the player limit out of a getServerSettings answer, or null
+// a real server sends it as a string such as "30"
 function readMaxPlayers(body) {
-  const value = body && body.settings && body.settings.maxPlayers;
+  const raw = body && body.settings && body.settings.maxPlayers;
+  const value = typeof raw === "string" && /^\d{1,5}$/.test(raw.trim()) ? Number(raw) : raw;
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
