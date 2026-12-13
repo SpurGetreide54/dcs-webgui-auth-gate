@@ -1466,6 +1466,11 @@ parameter is treated as "no change requested," never as "requested
 Any," so a previously-restricted rule is never silently widened back
 to open just because a later re-run left the flag off.
 
+For the same reason the warning about open firewall rules reads the
+rules first: with `-AuthGateAddress` omitted, it stays quiet when every
+slot rule exists and has a remote address, and the output names that
+address.
+
 ## Why does install.ps1 reuse the values of the installed service?
 
 The installer removes and registers the service again on every run, so

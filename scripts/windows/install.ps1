@@ -214,6 +214,21 @@ if ($ReusedNotes) {
     Write-Host "==> Reusing from the installed service: $($ReusedNotes -join '; ')"
 }
 
+# one rule per a/b slot, a rule pointed at the current junction never
+# matches, see docs/FAQ.md#why-does-a-windows-firewall-rule-need-two-copies-one-per-slot
+$FirewallRules = @(
+    @{ Name = "DcsWebguiAgent-SlotA"; Program = "$InstallDir\releases\a\agent.exe" }
+    @{ Name = "DcsWebguiAgent-SlotB"; Program = "$InstallDir\releases\b\agent.exe" }
+)
+
+# the remote address of an existing rule, "" when the rule is missing
+function Get-RuleRemoteAddress {
+    param([string]$RuleName)
+    $rule = Get-NetFirewallRule -Name $RuleName -ErrorAction SilentlyContinue
+    if (-not $rule) { return "" }
+    return (@(($rule | Get-NetFirewallAddressFilter).RemoteAddress) -join ",")
+}
+
 # ---- checks before anything is changed ----
 
 if (-not (Test-Path $AgentExePath)) {
@@ -234,8 +249,16 @@ $localAddresses = @(Get-NetIPAddress -ErrorAction SilentlyContinue | ForEach-Obj
 foreach ($problem in (Get-BindAddressProblems -Address $AgentBindAddress -LocalAddresses $localAddresses)) {
     Write-Host "==> Warning: AgentBindAddress: $problem. See docs/Why.md#why-are-bind-address-and-firewall-remote-address-two-separate-install-params"
 }
+# the firewall is open unless this run narrows it or every rule is narrowed already
+$firewallOpen = $false
 if (-not $AuthGateAddress) {
-    Write-Host "==> Warning: -AuthGateAddress not set. The agent is reachable from any source until it is passed."
+    foreach ($rule in $FirewallRules) {
+        $remote = Get-RuleRemoteAddress -RuleName $rule.Name
+        if (-not $remote -or $remote -eq "Any") { $firewallOpen = $true }
+    }
+}
+if (-not $AuthGateAddress -and $firewallOpen) {
+    Write-Host "==> Warning: -AuthGateAddress not set and the firewall rules are open. The agent is reachable from any source until it is passed."
 }
 
 Write-Host "==> Creating install directory $InstallDir"
@@ -349,13 +372,7 @@ if ($AgentBindAddress) {
 & $NssmExePath set $ServiceName AppExit Default Restart
 & $NssmExePath set $ServiceName AppRestartDelay 5000
 
-# one rule per a/b slot, a rule pointed at the current junction never
-# matches, see docs/FAQ.md#why-does-a-windows-firewall-rule-need-two-copies-one-per-slot
 Write-Host "==> Configuring Windows Firewall"
-$FirewallRules = @(
-    @{ Name = "DcsWebguiAgent-SlotA"; Program = "$InstallDir\releases\a\agent.exe" }
-    @{ Name = "DcsWebguiAgent-SlotB"; Program = "$InstallDir\releases\b\agent.exe" }
-)
 foreach ($rule in $FirewallRules) {
     if (-not (Get-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue)) {
         if ($AuthGateAddress) {
@@ -371,7 +388,7 @@ foreach ($rule in $FirewallRules) {
         Set-NetFirewallRule -Name $rule.Name -Program $rule.Program -RemoteAddress $AuthGateAddress
         Write-Host "    Updated: $($rule.Name)"
     } else {
-        Write-Host "    Left as-is: $($rule.Name)"
+        Write-Host "    Left as-is: $($rule.Name), remote address $(Get-RuleRemoteAddress -RuleName $rule.Name)"
     }
 }
 
