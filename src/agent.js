@@ -3,6 +3,7 @@
 // see docs/Deployment-Topology.md
 
 // express and the upload/proxy/archive libraries this agent needs
+const http = require("node:http");
 const express = require("express");
 const multer = require("multer");
 const path = require("node:path");
@@ -19,6 +20,7 @@ const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = requir
 const { otherSlot } = require("./activeSlot");
 const { readTailEntries } = require("./logTail");
 const restart = require("./restart");
+const { listenWithRetry } = require("./listenRetry");
 
 // __AGENT_VERSION__ is baked in at build time by build-agent-exe.sh's
 // esbuild --define; unbundled (tests, local dev under node) falls
@@ -841,7 +843,9 @@ if (require.main === module) {
   // undefined (bind-all) unless install.ps1 narrowed it with
   // -AgentBindAddress, see docs/Why.md#why-are-bind-address-and-firewall-remote-address-two-separate-install-params
   const bindAddress = process.env.AGENT_BIND_ADDRESS || undefined;
-  app.listen(PORT, bindAddress, () => {
+  // waits for an address that is not up yet, see
+  // docs/Why.md#why-does-the-agent-wait-for-its-bind-address-instead-of-exiting
+  listenWithRetry({ server: http.createServer(app), port: PORT, address: bindAddress }).then(() => {
     console.log(`mission-agent listening on ${bindAddress || "0.0.0.0"}:${PORT}`);
   });
   process.on("unhandledRejection", (reason) => logFatalAndExit("unhandledRejection", reason));
