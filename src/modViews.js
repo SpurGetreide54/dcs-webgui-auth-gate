@@ -211,6 +211,7 @@ function uploadScript() {
     var offset = 0;
     var retries = 0;
     bar.max = file.size;
+    bar.hidden = false;
     while (offset < file.size) {
       var answer = await sendPiece(file, offset);
       // case: the agent has a different length, go on from there
@@ -252,10 +253,10 @@ function addArchiveForms(link) {
   return `<div class="install-add">
   <form id="upload-form" class="install-form">
     <h3>Upload from this computer</h3>
-    <input type="file" id="archive-file" accept=".zip,.7z,.rar" aria-label="Mod archive">
-    <button type="submit" id="upload-button">Upload</button>
-    <progress id="upload-progress" value="0" max="1"></progress>
+    <label>File <input type="file" id="archive-file" accept=".zip,.7z,.rar" aria-label="Mod archive"></label>
+    <progress id="upload-progress" value="0" max="1" hidden></progress>
     <p class="hint" id="upload-note"></p>
+    <button type="submit" id="upload-button">Upload</button>
   </form>
   ${linkForm(link)}
 </div>
@@ -386,7 +387,7 @@ function installPage({ admin, install, link, library, suggested, remembered = {}
 ${state === "review" ? reviewForm(install, library, suggested, remembered) : ""}
 ${parts}
 ${state === "waiting" || state === "review" ? `<h3>${state === "review" ? "Add another archive to this mod" : "Add an archive"}</h3>${addArchiveForms(link)}` : ""}
-<form method="post" action="/admin/mods/install/cancel"><button type="submit" class="destructive">Cancel the install</button></form>`;
+<form method="post" action="/admin/mods/install/cancel" class="plain-form"><button type="submit" class="destructive">Cancel the install</button></form>`;
   }
 
   return layout(
@@ -395,7 +396,7 @@ ${state === "waiting" || state === "review" ? `<h3>${state === "review" ? "Add a
 ${flashLines({ error, notice })}
 <p class="hint">${escapeHtml(CODE_WARNING)}</p>
 <p><a href="/admin/mods">Back to the mod library</a></p>
-${body}`,
+<div class="install-page">${body}</div>`,
     { admin, active: "mods", pageTitle: "Install a mod" }
   );
 }

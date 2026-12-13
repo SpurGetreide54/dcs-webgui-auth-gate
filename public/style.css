@@ -312,9 +312,25 @@ ul.server-list li.server-row {
 .mod-remove { text-align: right; }
 .mod-remove .inline-form { margin-right: 0; }
 /* the install page: upload and link side by side, review tables with wide destination fields */
-.install-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.install-add { display: flex; flex-wrap: wrap; gap: 1rem; align-items: stretch; margin-bottom: 1rem; }
+.install-add .install-form { flex: 0 1 28rem; max-width: 28rem; }
+.install-form input[type=text], .install-form input[type=file] { width: 100%; box-sizing: border-box; }
+/* a form that is only a button, no panel around it */
+.plain-form { padding: 0; background: none; border: none; max-width: none; }
 .install-form { max-width: none; }
 .install-form progress { width: 100%; }
+/* the same field height in both add forms, and the buttons on one line at the bottom */
+.install-add .install-form input[type=text], .install-add .install-form input[type=file] { height: 2.6rem; }
+.install-add .install-form > button { margin-top: auto; }
+.install-form p:empty { display: none; }
+/* buttons keep their own width instead of stretching across the form */
+.install-page form > button, .install-page .install-form > button { align-self: flex-start; width: auto; }
+.form-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.form-actions button, .install-page form > button { padding: 0.6rem 1.2rem; }
+.form-actions button { width: auto; }
+/* the id, name and version fields stay narrow, the checkbox line keeps its own row */
+#review-form > label.check { display: flex; align-items: center; gap: 0.5rem; }
+#review-form > label:not(.check) { display: grid; grid-template-columns: 8rem minmax(0, 24rem); align-items: center; gap: 0.5rem; }
 #review-form table input[type=text] { width: 100%; min-width: 16rem; }
 .state-line { display: flex; align-items: center; gap: 0.6rem; margin: 0; }
 /* the state on the left, the restart button on the right */
