@@ -16,7 +16,8 @@ const { createProxyMiddleware } = require("http-proxy-middleware");
 const tar = require("tar");
 const { ZipArchive } = require("archiver");
 const { isVersionGreater } = require("./versionCompare");
-const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
+const { INSTANCE_NAME_RE, isReservedInstanceName, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
+const { createModEngine } = require("./modEngine");
 const { otherSlot } = require("./activeSlot");
 const { readTailEntries } = require("./logTail");
 const restart = require("./restart");
@@ -102,6 +103,8 @@ function resolveInstanceDir(instanceName) {
   // see docs/Why.md#why-does-the-agent-check-typeof-before-every-path-operation
   if (typeof instanceName !== "string") return null;
   if (!INSTANCE_NAME_RE.test(instanceName)) return null;
+  // the mod library lives under that name, it is no server
+  if (isReservedInstanceName(instanceName)) return null;
   const dir = path.join(SAVED_GAMES_ROOT, instanceName);
   const resolvedRoot = path.resolve(SAVED_GAMES_ROOT);
   const resolvedDir = path.resolve(dir);
@@ -520,6 +523,64 @@ app.post("/admin/status", checkToken, express.json(), asyncHandler(async (req, r
   res.json({ statuses: await req.app.locals.statusManager.statuses(names) });
 }));
 
+// section: the mod library and the mods of each server
+
+// one engine for the whole agent, tests swap it through app.locals
+app.locals.modEngine = createModEngine({ savedGamesRoot: SAVED_GAMES_ROOT });
+
+// the http status for an engine answer that failed
+const MOD_ERROR_STATUS = {
+  "bad-id": 400,
+  "bad-path": 400,
+  "bad-version": 400,
+  "empty-version": 400,
+  "no-version": 404,
+  "not-found": 404,
+  "no-instance": 404,
+  failed: 500,
+};
+
+// sends an engine answer, a failure with its code and the matching status
+function sendModResult(res, result) {
+  if (result.ok) return res.json(result);
+  res.status(MOD_ERROR_STATUS[result.code] || 409).json({ error: result.error, code: result.code });
+}
+
+app.get("/admin/mods/library", checkToken, asyncHandler(async (req, res) => {
+  res.json(await req.app.locals.modEngine.listLibrary());
+}));
+
+app.delete("/admin/mods/library/:modId/:version?", checkToken, asyncHandler(async (req, res) => {
+  const result = await req.app.locals.modEngine.deleteFromLibrary({ modId: req.params.modId, version: req.params.version });
+  if (result.ok) console.log(`mods: deleted ${req.params.modId}${req.params.version ? ` version ${req.params.version}` : ""} from the library`);
+  sendModResult(res, result);
+}));
+
+app.get("/admin/mods/server/:instanceName", checkToken, requireInstanceDir, asyncHandler(async (req, res) => {
+  sendModResult(res, await req.app.locals.modEngine.serverState({ instanceName: req.params.instanceName, instanceDir: req.instanceDir }));
+}));
+
+app.post("/admin/mods/server/:instanceName/enable", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
+  const { modId, version } = req.body || {};
+  const result = await req.app.locals.modEngine.enable({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, modId, version });
+  if (result.ok) console.log(`mods: ${req.params.instanceName} ${modId} version ${version} on, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendModResult(res, result);
+}));
+
+app.post("/admin/mods/server/:instanceName/disable", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
+  const { modId } = req.body || {};
+  const result = await req.app.locals.modEngine.disable({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, modId });
+  if (result.ok) console.log(`mods: ${req.params.instanceName} ${modId} off, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendModResult(res, result);
+}));
+
+app.post("/admin/mods/server/:instanceName/adopt", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
+  const { rel, modId, version } = req.body || {};
+  const result = await req.app.locals.modEngine.adopt({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, rel, modId, version });
+  if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} moved into the library as ${result.modId}, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendModResult(res, result);
+}));
+
 // section: restart one dcs server after a countdown
 
 // one manager for the whole agent, tests swap it through app.locals
@@ -868,6 +929,11 @@ if (require.main === module) {
   const bindAddress = process.env.AGENT_BIND_ADDRESS || undefined;
   // waits for an address that is not up yet, see
   // docs/Why.md#why-does-the-agent-wait-for-its-bind-address-instead-of-exiting
+  // a mod switch that a crash cut off is undone before anything else
+  app.locals.modEngine
+    .recover()
+    .then((undone) => undone.length && console.warn(`mods: undid ${undone.length} unfinished switch(es): ${undone.join(", ")}`))
+    .catch((err) => console.error(`mods: recovery failed: ${err.message}`));
   listenWithRetry({ server: http.createServer(app), port: PORT, address: bindAddress }).then(() => {
     console.log(`mission-agent listening on ${bindAddress || "0.0.0.0"}:${PORT}`);
   });

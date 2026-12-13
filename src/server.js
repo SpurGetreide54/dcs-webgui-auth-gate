@@ -26,7 +26,7 @@ const flash = require("./flash");
 const restart = require("./restart");
 const serverStatus = require("./serverStatus");
 const stateDir = require("./stateDir");
-const { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
+const { INSTANCE_NAME_RE, RESERVED_INSTANCE_NAME, isReservedInstanceName, asyncHandler, errorHandler, logFatalAndExit } = require("./common");
 const { COOKIE_SECURE } = flash;
 
 appLog.installConsoleCapture();
@@ -467,6 +467,11 @@ serversRouter.post("/", express.urlencoded({ extended: false }), (req, res) => {
     flash.setFlash(res, { error: INSTANCE_NAME_HELP });
     return res.redirect("/admin/servers");
   }
+  // case: the folder name the mod library lives in
+  if (isReservedInstanceName(instance_name)) {
+    flash.setFlash(res, { error: `The name ${RESERVED_INSTANCE_NAME} is kept for the mod library.` });
+    return res.redirect("/admin/servers");
+  }
   const installPath = dcs_install_path && dcs_install_path.trim() ? dcs_install_path.trim() : null;
 
   try {
@@ -497,6 +502,11 @@ serversRouter.post("/:id", express.urlencoded({ extended: false }), (req, res) =
   }
   if (!INSTANCE_NAME_RE.test(instance_name)) {
     flash.setFlash(res, { error: INSTANCE_NAME_HELP });
+    return res.redirect("/admin/servers");
+  }
+  // case: the folder name the mod library lives in
+  if (isReservedInstanceName(instance_name)) {
+    flash.setFlash(res, { error: `The name ${RESERVED_INSTANCE_NAME} is kept for the mod library.` });
     return res.redirect("/admin/servers");
   }
   const installPath = dcs_install_path && dcs_install_path.trim() ? dcs_install_path.trim() : null;

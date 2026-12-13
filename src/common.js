@@ -8,6 +8,15 @@ const util = require("node:util");
 // rejected
 const INSTANCE_NAME_RE = /^(?!\.+$)[A-Za-z0-9_.-]+$/;
 
+// the name of the mod library folder under saved games, which no server may use
+// see docs/Why.md#why-does-the-agent-keep-mods-in-one-library-and-link-them-into-servers
+const RESERVED_INSTANCE_NAME = "_mod-library";
+
+// true for a name that is kept for the mod library, whatever its case
+function isReservedInstanceName(name) {
+  return typeof name === "string" && name.toLowerCase() === RESERVED_INSTANCE_NAME;
+}
+
 // express 4 can't catch a rejected promise on its own, so every async
 // handler is wrapped in this to forward the rejection to next()
 // see docs/Why.md#why-does-every-async-handler-need-asynchandler
@@ -47,4 +56,4 @@ function logFatalAndExit(kind, reasonOrError) {
   process.exit(1);
 }
 
-module.exports = { INSTANCE_NAME_RE, asyncHandler, errorHandler, logFatalAndExit };
+module.exports = { INSTANCE_NAME_RE, RESERVED_INSTANCE_NAME, isReservedInstanceName, asyncHandler, errorHandler, logFatalAndExit };
