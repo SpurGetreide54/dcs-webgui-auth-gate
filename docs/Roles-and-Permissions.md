@@ -35,6 +35,31 @@ new upload is saved alongside the existing mission under a `(1)`,
 `(2)`, ... suffix instead, file-manager style. `upload` alone can
 never remove or replace a mission; only `delete` can.
 
+## Restart permission
+
+One more grant, per admin, per server:
+
+| Permission | Gates |
+|---|---|
+| `restart` | The server's restart page: a red button that stops that server after a delay of 0 to 240 minutes, with chat warnings to the players, and a cancel button while the countdown runs. |
+
+The restart page can also restart other servers in the same request, but
+only those where the admin holds `restart` too.<br>The server must have
+been started with `-w <instance name>` and have a `webgui_port` in its
+`autoexec.cfg`, or the request is refused.<br>The agent only stops the
+process. A scheduled task per instance on the DCS host starts it again.
+
+## Mods permission
+
+`mods` is the last per-server grant. It is stored and shown in the
+popup, and the mods pages that use it come with a later step of the same
+release.<br>**It allows running programs on the DCS host.** Every
+instance runs as one Windows user, so a `mods` grant on one server
+reaches all of them. The popup says so.
+
+Nobody gets `restart` or `mods` automatically, not even a site admin, and
+an upgrade never grants them.
+
 ## Where this is managed
 
 All of the above is managed from a popup on each admin's row in
