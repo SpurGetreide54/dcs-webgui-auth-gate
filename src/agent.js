@@ -500,32 +500,6 @@ app.post("/admin/webgui/:instanceName/ensure-port", checkToken, requireInstanceD
 // one manager for the whole agent, tests swap it through app.locals
 app.locals.restartManager = restart.createRestartManager();
 
-// the default chat lines, used for any line the request leaves out
-const DEFAULT_RESTART_TEXTS = {
-  warn: "Server restart in {time}.",
-  now: "Server is restarting now.",
-  cancelled: "Server restart cancelled.",
-};
-
-// checks the three chat lines of a restart request, returns the
-// cleaned lines or a message saying what is wrong
-function cleanRestartTexts(input) {
-  const texts = { ...DEFAULT_RESTART_TEXTS };
-  if (input === undefined || input === null) return { texts };
-  if (typeof input !== "object" || Array.isArray(input)) return { error: "texts must be an object." };
-  for (const name of Object.keys(DEFAULT_RESTART_TEXTS)) {
-    if (input[name] === undefined) continue;
-    const value = input[name];
-    if (typeof value !== "string" || !value.trim() || value.length > restart.MAX_TEXT_LENGTH) {
-      return { error: `texts.${name} must be 1 to ${restart.MAX_TEXT_LENGTH} characters.` };
-    }
-    // a control character has no place in a chat line
-    if (/[\u0000-\u001f\u007f]/.test(value)) return { error: `texts.${name} must not hold control characters.` };
-    texts[name] = value.trim();
-  }
-  return { texts };
-}
-
 // the name shown in the agent log for who asked, never trusted for anything else
 function cleanRequestedBy(value) {
   if (typeof value !== "string") return "unknown";
@@ -542,7 +516,7 @@ app.post("/admin/restart/:instanceName", checkToken, requireInstanceDir, express
   if (!Number.isInteger(delayMinutes) || delayMinutes < 0 || delayMinutes > restart.MAX_DELAY_MINUTES) {
     return res.status(400).json({ error: `delayMinutes must be a whole number from 0 to ${restart.MAX_DELAY_MINUTES}.` });
   }
-  const cleaned = cleanRestartTexts(req.body?.texts);
+  const cleaned = restart.cleanTexts(req.body?.texts);
   if (cleaned.error) return res.status(400).json({ error: cleaned.error });
 
   // the warnings need the control port, a restart without them is refused

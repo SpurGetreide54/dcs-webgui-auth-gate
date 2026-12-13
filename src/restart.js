@@ -15,6 +15,33 @@ const MAX_TEXT_LENGTH = 200;
 // the web key a dcs server accepts from a local client
 const LOCAL_WEB_KEY = "DigitalCombatSimulator.com";
 const DCS_SERVER_EXE = "DCS_server.exe";
+// the chat lines used when a request leaves one out
+const DEFAULT_TEXTS = {
+  warn: "Server restart in {time}.",
+  now: "Server is restarting now.",
+  cancelled: "Server restart cancelled.",
+};
+
+// section: checking a request
+
+// checks the three chat lines of a restart request, returns the
+// cleaned lines or a message saying what is wrong
+function cleanTexts(input) {
+  const texts = { ...DEFAULT_TEXTS };
+  if (input === undefined || input === null) return { texts };
+  if (typeof input !== "object" || Array.isArray(input)) return { error: "texts must be an object." };
+  for (const name of Object.keys(DEFAULT_TEXTS)) {
+    if (input[name] === undefined) continue;
+    const value = input[name];
+    if (typeof value !== "string" || !value.trim() || value.length > MAX_TEXT_LENGTH) {
+      return { error: `texts.${name} must be 1 to ${MAX_TEXT_LENGTH} characters.` };
+    }
+    // a control character has no place in a chat line
+    if (/[\u0000-\u001f\u007f]/.test(value)) return { error: `texts.${name} must not hold control characters.` };
+    texts[name] = value.trim();
+  }
+  return { texts };
+}
 
 // section: finding the server process
 
@@ -285,6 +312,8 @@ module.exports = {
   WARNING_MARKS_SECONDS,
   MAX_DELAY_MINUTES,
   MAX_TEXT_LENGTH,
+  DEFAULT_TEXTS,
+  cleanTexts,
   parseCommandLine,
   matchInstanceProcesses,
   parseProcessList,
