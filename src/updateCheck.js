@@ -140,7 +140,7 @@ function setUpdateChannel(value) {
 // signature holds
 // see docs/Why.md#why-is-fetchverifiedmanifest-always-re-fetched-instead-of-cached
 async function fetchManifestOfRelease(release) {
-  // guaranteed to exist: both callers only pass a release that has this asset
+  // the listing only returns releases with this asset, one found by tag may lack it
   const asset = release.assets.find((a) => a.name === "signed_updates.json");
   if (!asset) throw new Error(`The release ${release.tag_name} has no signed_updates.json asset.`);
   const manifest = await fetchGithubJson(asset.browser_download_url, "dcs-webgui-auth-gate-update-check");
