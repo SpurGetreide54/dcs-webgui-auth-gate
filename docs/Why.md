@@ -2079,3 +2079,18 @@ one. The agent never overwrites an existing file, never writes into
 instance folders.<br>What is on per server lives in the library's
 `_state` folder, not in the server's folder, so a server folder holds
 nothing of the agent's but the links and copies.
+
+## Why does the agent guess where a mod archive belongs?
+
+Mod archives come in many shapes: with the `Mods\tech\<name>` structure,
+with the mod folder at the top, inside a wrapper folder named after the
+download, or with the files lying flat.<br>The agent strips wrapper
+folders that hold nothing of their own, takes a folder with `entry.lua`
+as a mod folder and one with `description.lua` as a livery, and offers
+`Mods\tech\<name>` as the default place. An archive that already has
+`Mods`, `CoreMods`, `Liveries` or `Scripts` at the top is kept as it is.<br>The
+guess is only a proposal on the review page, never installed unseen: the
+agent cannot know a mod's category, and a livery needs its unit, which no
+archive says.<br>A mod made of several archives is one library version:
+the parts merge into the same folders, and two parts that bring the same
+file are refused, because a silent overwrite would hide which one wins.
