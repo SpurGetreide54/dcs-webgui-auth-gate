@@ -2034,3 +2034,21 @@ version with open advisories. The override moves that one dependency to
 the patched 11.<br>The app never reaches this code, it only adds files
 by path. Remove the override once `readdir-glob` asks for 11 itself.
 
+
+## Why does the agent answer the status from a short cache and not a timer?
+
+The dashboard needs the state of each server every few seconds, and
+only while somebody looks at it.<br>A timer inside the agent would ask
+every control port around the clock, also at night, and a hung server
+would pile up requests.<br>So the gate asks, the dashboard page asking
+every 10 seconds is the period. The agent keeps each answer for 5
+seconds and runs one refresh at a time per server, so ten open
+dashboards cost one round, and nobody looking costs nothing.<br>The
+process list is shared by all servers in a round, the maximum player
+count is cached for 60 seconds because it changes with a restart only.
+
+## Why does the player count leave out the server itself?
+
+A dedicated server joins its own player list as a player, so the list
+is one longer than the number of people on it.<br>The dashboard shows
+the list length minus one, never below zero.
