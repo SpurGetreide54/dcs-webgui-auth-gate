@@ -218,6 +218,16 @@ for (const table of ["admins", "invites"]) {
   addColumnIfMissing(table, "can_manage_mod_library", "INTEGER NOT NULL DEFAULT 0");
 }
 
+// the mods the library admins assigned to each server, the mod id is the
+// agent's library folder name; the agent holds the files and what is on
+db.exec(`
+  CREATE TABLE IF NOT EXISTS server_mods (
+    server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    mod_id TEXT NOT NULL,
+    PRIMARY KEY (server_id, mod_id)
+  );
+`);
+
 // guarded migration adding update_triggered_at, the cooldown guard's
 // own timestamp column
 // see docs/Why.md#why-does-update_state-track-when-an-update-was-last-triggered
