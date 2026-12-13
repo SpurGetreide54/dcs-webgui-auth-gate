@@ -192,6 +192,8 @@ const PERMISSION_CATEGORIES = [
   { key: "view", label: "View" },
   { key: "download", label: "Download" },
   { key: "delete", label: "Delete" },
+  { key: "mods", label: "Mods" },
+  { key: "restart", label: "Restart" },
 ];
 
 // turn a row's raw access grants into the popup's own flat shape
@@ -205,6 +207,8 @@ function permRowData(servers, access) {
       view: Boolean(grant && grant.can_view_missions),
       download: Boolean(grant && grant.can_download_missions),
       delete: Boolean(grant && grant.can_delete_missions),
+      mods: Boolean(grant && grant.can_manage_mods),
+      restart: Boolean(grant && grant.can_restart),
     };
   });
 }
@@ -252,7 +256,7 @@ function permPopupMarkup(servers) {
   function render(kind, id, rows) {
     var head = "<tr><th>Server</th>";
     CATEGORIES.forEach(function (c, i) {
-      if (i === 1) head += '<th class="perm-group-gap"></th>';
+      if (i === 1 || i === 5) head += '<th class="perm-group-gap"></th>';
       head += "<th>" + c.label + "</th>";
     });
     head += "</tr>";
@@ -261,13 +265,15 @@ function permPopupMarkup(servers) {
       var row = rows.filter(function (r) { return r.server_id === server.id; })[0];
       var tds = "<td>" + esc(server.name) + "</td>";
       CATEGORIES.forEach(function (c, i) {
-        if (i === 1) tds += '<td class="perm-group-gap"></td>';
+        if (i === 1 || i === 5) tds += '<td class="perm-group-gap"></td>';
         tds += cellHtml(server.id, c.key, row ? row[c.key] : false);
       });
       return "<tr>" + tds + "</tr>";
     }).join("");
 
+    // the mods column runs code on the host, say so where it is granted
     popup.innerHTML = "<table><thead>" + head + "</thead><tbody>" + body + "</tbody></table>" +
+      '<p class="hint">Mods lets this account install programs that run on the DCS host. All servers run as one Windows user, so it reaches every server, not only the one in the row.</p>' +
       '<button type="button" class="perm-close">Close</button>';
     popup.querySelector(".perm-close").addEventListener("click", hide);
     Array.prototype.forEach.call(popup.querySelectorAll(".perm-cell"), function (cell) {
@@ -297,7 +303,7 @@ function permPopupMarkup(servers) {
     if (permission === "access") {
       row.access = granted;
       if (!granted) {
-        ["upload", "view", "download", "delete"].forEach(function (p) { row[p] = false; });
+        ["upload", "view", "download", "delete", "mods", "restart"].forEach(function (p) { row[p] = false; });
         Array.prototype.forEach.call(popup.querySelectorAll('.perm-cell[data-server-id="' + serverId + '"]'), function (c) { setCell(c, false); });
       }
     } else {
@@ -476,7 +482,9 @@ function myAccountPage({ admin, own, servers, error, notice }) {
           <label><input type="checkbox" disabled ${grant && grant.can_upload_missions ? "checked" : ""}> upload</label><br>
           <label><input type="checkbox" disabled ${grant && grant.can_view_missions ? "checked" : ""}> view</label><br>
           <label><input type="checkbox" disabled ${grant && grant.can_download_missions ? "checked" : ""}> download</label><br>
-          <label><input type="checkbox" disabled ${grant && grant.can_delete_missions ? "checked" : ""}> delete</label>
+          <label><input type="checkbox" disabled ${grant && grant.can_delete_missions ? "checked" : ""}> delete</label><br>
+          <label><input type="checkbox" disabled ${grant && grant.can_manage_mods ? "checked" : ""}> mods</label><br>
+          <label><input type="checkbox" disabled ${grant && grant.can_restart ? "checked" : ""}> restart</label>
         </td>`;
     })
     .join("");
