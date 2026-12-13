@@ -37,7 +37,7 @@ function modLibraryPage({ admin, library, problem, servers, assignments, error, 
           return `<tr>
           <td>${escapeHtml(v.id)}</td>
           <td>${on || "nowhere"}</td>
-          <td><form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete">
+          <td class="mod-actions"><form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete" class="inline-form">
             <button type="submit" class="destructive" ${v.enabledOn.length ? 'disabled title="Switch it off on every server first"' : ""}>Delete version</button>
           </form></td>
         </tr>`;
