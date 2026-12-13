@@ -41,6 +41,25 @@ address is wrong or never assigned: check it with
 `EADDRINUSE`, is not waited on. The agent stops with a log line and the
 service restarts it. Another program holds the port in that case.
 
+## A server on the dashboard shows a grey dot
+
+Grey means the gate does not know the state. The text of the dot says
+why, hover it:
+
+| Text | Cause and fix |
+|---|---|
+| the agent cannot be reached | The gate cannot call the mission agent. See the diagnostics page. |
+| update the agent to see the state | The agent is older than the status feature. Update it. |
+| no webgui_port is set | The server's `autoexec.cfg` has no `webgui_port`. Assign one on `/admin/servers/webgui-ports`. |
+| two running servers match this name | Two `DCS_server.exe` were started with the same `-w` name. Stop the wrong one. |
+| could not list the dcs server processes | The agent could not run PowerShell. Check the agent log. |
+
+A yellow dot means starting, a mission loading, or no mission loaded.
+Orange means the server has not answered its control port for over 10
+minutes, a large mod can take several minutes to load before that. A
+server started without `-w <instance name>` is shown as red "Not
+running", because it cannot be told apart from other servers.
+
 ## Login keeps looping back to the login page
 
 `COOKIE_SECURE=true` needs real HTTPS in front of the auth-gate.<br>Without it, the browser never sends the session cookie back.<br>Put a

@@ -16,6 +16,11 @@ is blocked.
 A site admin grants each admin access to specific servers,
 individually.<br>Access to one server says nothing about any other.
 
+The dashboard shows each server with a state dot and a player count
+(`3 / 16`, the players without the server itself). Access alone is
+enough to see both, there is no permission for it. The count is a
+number only, no names.
+
 ## Mission permissions
 
 Four separate grants, per admin, per server:
