@@ -196,6 +196,8 @@ app.post("/invite/:token", express.urlencoded({ extended: false }), (req, res) =
           canViewMissions: grant.can_view_missions,
           canDownloadMissions: grant.can_download_missions,
           canDeleteMissions: grant.can_delete_missions,
+          canManageMods: grant.can_manage_mods,
+          canRestart: grant.can_restart,
         });
       }
       invitesDb.deleteInvite(invite.id);
@@ -296,7 +298,7 @@ accountsRouter.post("/change-password", express.urlencoded({ extended: false }),
 // permission names the matrix popup may toggle, checked here too,
 // belt and suspenders on top of servers.js/invites.js's own checks,
 // since this value flows in from a request body
-const TOGGLEABLE_PERMISSIONS = new Set(["access", "upload", "view", "download", "delete"]);
+const TOGGLEABLE_PERMISSIONS = new Set(["access", "upload", "view", "download", "delete", "mods", "restart"]);
 
 // the matrix popup's per-cell toggle for a real account, fetch driven
 accountsRouter.post("/:id/permissions", auth.requireAccountManager, express.json(), (req, res) => {

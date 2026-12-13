@@ -1224,7 +1224,7 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
     });
     const redeemToken = (await redeemInviteRes.text()).match(/\/invite\/([0-9a-f]{64})/)[1];
     const redeemInviteId = db.prepare("SELECT id FROM invites WHERE token_prefix = ?").get(redeemToken.slice(0, 6)).id;
-    for (const permission of ["access", "upload"]) {
+    for (const permission of ["access", "upload", "mods"]) {
       const grantRes = await fetch(`${base}/admin/accounts/invites/${redeemInviteId}/permissions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: siteAdminCookie },
@@ -1265,6 +1265,8 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
       false,
       "redeemed account must not carry over a permission the invite never had"
     );
+    assert.equal(serversDb.hasPermission(inviteeRow.id, trainingServerId, "mods"), true, "redeemed account must carry over the manage-mods grant");
+    assert.equal(serversDb.hasPermission(inviteeRow.id, trainingServerId, "restart"), false, "redeemed account must not get a restart grant the invite never had");
     assert.equal(db.prepare("SELECT * FROM invites WHERE id = ?").get(redeemInviteId), undefined, "a redeemed invite must be consumed (deleted)");
 
     // the token is single-use: redeeming it again must fail

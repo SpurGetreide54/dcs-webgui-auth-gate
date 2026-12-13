@@ -205,6 +205,13 @@ for (const table of ["admin_server_access", "invite_server_access"]) {
   addColumnIfMissing(table, "can_delete_missions", "INTEGER NOT NULL DEFAULT 0");
 }
 
+// guarded migration adding the two per-server permissions for mods and
+// restarts; every row starts at 0, nobody gets them without a grant
+for (const table of ["admin_server_access", "invite_server_access"]) {
+  addColumnIfMissing(table, "can_manage_mods", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(table, "can_restart", "INTEGER NOT NULL DEFAULT 0");
+}
+
 // guarded migration adding update_triggered_at, the cooldown guard's
 // own timestamp column
 // see docs/Why.md#why-does-update_state-track-when-an-update-was-last-triggered

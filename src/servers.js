@@ -8,7 +8,13 @@ const PERMISSION_COLUMNS = {
   view: "can_view_missions",
   download: "can_download_missions",
   delete: "can_delete_missions",
+  mods: "can_manage_mods",
+  restart: "can_restart",
 };
+
+// the permissions that belong to the missions pages, "any-mission"
+// below means any of these and never mods or restart
+const MISSION_PERMISSIONS = ["upload", "view", "download", "delete"];
 
 // look up a server by its url slug
 function getServerBySlug(slug) {
@@ -33,7 +39,8 @@ function getAccessibleServers(adminId) {
       // see docs/Why.md#why-does-getaccessibleservers-select-server_id-explicitly
       `SELECT servers.*, admin_server_access.server_id, admin_server_access.can_upload_missions,
               admin_server_access.can_view_missions, admin_server_access.can_download_missions,
-              admin_server_access.can_delete_missions
+              admin_server_access.can_delete_missions, admin_server_access.can_manage_mods,
+              admin_server_access.can_restart
        FROM servers
        JOIN admin_server_access ON admin_server_access.server_id = servers.id
        WHERE admin_server_access.admin_id = ?
@@ -51,7 +58,8 @@ function getAccessibleServersBatch(adminIds) {
     .prepare(
       `SELECT servers.*, admin_server_access.admin_id, admin_server_access.server_id,
               admin_server_access.can_upload_missions, admin_server_access.can_view_missions,
-              admin_server_access.can_download_missions, admin_server_access.can_delete_missions
+              admin_server_access.can_download_missions, admin_server_access.can_delete_missions,
+              admin_server_access.can_manage_mods, admin_server_access.can_restart
        FROM servers
        JOIN admin_server_access ON admin_server_access.server_id = servers.id
        WHERE admin_server_access.admin_id IN (${placeholders})
@@ -82,7 +90,7 @@ function hasPermission(adminId, serverId, permission) {
   const access = getAccess(adminId, serverId);
   if (!access) return false;
   if (permission === "access") return true;
-  if (permission === "any-mission") return Object.values(PERMISSION_COLUMNS).some((column) => Boolean(access[column]));
+  if (permission === "any-mission") return MISSION_PERMISSIONS.some((name) => Boolean(access[PERMISSION_COLUMNS[name]]));
   const column = PERMISSION_COLUMNS[permission];
   if (!column) throw new Error(`Unknown permission: ${permission}`);
   return Boolean(access[column]);
@@ -91,17 +99,36 @@ function hasPermission(adminId, serverId, permission) {
 // replace an admin's whole permission set for one server at once
 // see docs/Why.md#why-are-there-two-ways-to-set-an-admins-permissions
 function setAccess(adminId, serverId, grants = {}) {
-  const { canUploadMissions = false, canViewMissions = false, canDownloadMissions = false, canDeleteMissions = false } = grants;
+  const {
+    canUploadMissions = false,
+    canViewMissions = false,
+    canDownloadMissions = false,
+    canDeleteMissions = false,
+    canManageMods = false,
+    canRestart = false,
+  } = grants;
   db.prepare(
     `INSERT INTO admin_server_access
-       (admin_id, server_id, can_upload_missions, can_view_missions, can_download_missions, can_delete_missions)
-     VALUES (?, ?, ?, ?, ?, ?)
+       (admin_id, server_id, can_upload_missions, can_view_missions, can_download_missions, can_delete_missions,
+        can_manage_mods, can_restart)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (admin_id, server_id) DO UPDATE SET
        can_upload_missions = excluded.can_upload_missions,
        can_view_missions = excluded.can_view_missions,
        can_download_missions = excluded.can_download_missions,
-       can_delete_missions = excluded.can_delete_missions`
-  ).run(adminId, serverId, canUploadMissions ? 1 : 0, canViewMissions ? 1 : 0, canDownloadMissions ? 1 : 0, canDeleteMissions ? 1 : 0);
+       can_delete_missions = excluded.can_delete_missions,
+       can_manage_mods = excluded.can_manage_mods,
+       can_restart = excluded.can_restart`
+  ).run(
+    adminId,
+    serverId,
+    canUploadMissions ? 1 : 0,
+    canViewMissions ? 1 : 0,
+    canDownloadMissions ? 1 : 0,
+    canDeleteMissions ? 1 : 0,
+    canManageMods ? 1 : 0,
+    canRestart ? 1 : 0
+  );
 }
 
 // shared by every table/owner pair below (admin and invite access);
@@ -162,6 +189,7 @@ function grantAllServers(adminId, grants) {
 // invites.js's own admin_server_access-shaped table, invite_server_access
 module.exports = {
   PERMISSION_COLUMNS,
+  MISSION_PERMISSIONS,
   getServerBySlug,
   getServerById,
   getAllServers,
