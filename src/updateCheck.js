@@ -18,6 +18,8 @@ const agentClient = require("./agentClient");
 const { GITHUB_REPO } = require("./updateConstants");
 const { GITHUB_API_BASE, fetchGithub, fetchGithubJson } = require("./githubApi");
 const { isVersionGreater } = require("./versionCompare");
+const channels = require("./channels");
+const settings = require("./settings");
 
 // section: constants
 
@@ -55,8 +57,9 @@ function verifyManifest(manifest) {
   return crypto.verify(null, message, getTrustedPublicKey(), Buffer.from(signature, "hex"));
 }
 
-// finds the newest version release, skipping the key-state release
-// and any draft or pre-release, instead of trusting /releases/latest
+// finds the newest version release, skipping the key-state release,
+// the channel record and any draft or pre-release, instead of trusting
+// /releases/latest, this is what a gate with no channel record follows
 // see docs/Why.md#why-does-fetchlatestversionrelease-list-releases-instead-of-calling-releaseslatest
 async function fetchLatestVersionRelease() {
   // required here, not at module load, to avoid a circular require,
@@ -64,21 +67,111 @@ async function fetchLatestVersionRelease() {
   const { KEY_STATE_TAG } = require("./keyRotation");
   const releases = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${GITHUB_REPO}/releases`, "dcs-webgui-auth-gate-update-check");
   const release = releases.find(
-    (r) => r.tag_name !== KEY_STATE_TAG && !r.draft && !r.prerelease && (r.assets || []).some((a) => a.name === "signed_updates.json")
+    (r) =>
+      r.tag_name !== KEY_STATE_TAG &&
+      r.tag_name !== channels.CHANNELS_TAG &&
+      !r.draft &&
+      !r.prerelease &&
+      (r.assets || []).some((a) => a.name === "signed_updates.json")
   );
   if (!release) throw new Error("No GitHub release has a signed_updates.json asset.");
   return release;
 }
 
-// fetch the latest release's manifest, refusing one that fails verification
+// section: the channel record
+
+// fetches the channel record from its own release, or null when none
+// was ever published under that tag
+async function fetchChannelRecord() {
+  const url = `${GITHUB_API_BASE}/repos/${GITHUB_REPO}/releases/tags/${channels.CHANNELS_TAG}`;
+  const res = await fetchGithub(url, "dcs-webgui-auth-gate-update-check");
+  // case: no record was ever published
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`${url} returned ${res.status}`);
+  const release = await res.json();
+  const asset = (release.assets || []).find((a) => a.name === channels.CHANNELS_ASSET);
+  // case: the tag exists but carries no usable asset
+  if (!asset) return null;
+  return fetchGithubJson(asset.browser_download_url, "dcs-webgui-auth-gate-update-check");
+}
+
+// fetches the record and trusts it only if the signature, the shape and
+// the sequence hold, returns { sequence, channels } or null when none
+// see docs/Why.md#why-do-update-channels-use-a-signed-record-instead-of-the-version-suffix
+async function fetchVerifiedChannelRecord() {
+  const record = await fetchChannelRecord();
+  // case: no record, the gate follows the newest release as before
+  if (!record) {
+    settings.setSetting("channels_available", "");
+    return null;
+  }
+  if (!verifyManifest(record)) throw new Error("channels.json failed signature verification.");
+  const cleaned = channels.cleanRecord(record);
+  const highestSeen = Number(settings.getSetting("channels_sequence")) || 0;
+  // case: an older record than one already seen, a replay
+  if (cleaned.sequence < highestSeen) {
+    throw new Error(`channels.json has sequence ${cleaned.sequence}, lower than the ${highestSeen} seen before, ignoring it.`);
+  }
+  for (const warning of cleaned.warnings) console.warn(warning);
+  settings.setSetting("channels_sequence", String(cleaned.sequence));
+  settings.setSetting("channels_available", Object.keys(cleaned.channels).join(","));
+  return cleaned;
+}
+
+// what the update page shows about the channel: the stored choice, the
+// channel in effect and the tiers that had a pointer at the last check
+function getChannelState() {
+  const setting = settings.getSetting("update_channel") || "";
+  const available = (settings.getSetting("channels_available") || "").split(",").filter(Boolean);
+  const pointers = Object.fromEntries(available.map((tier) => [tier, true]));
+  const { channel, automatic } = channels.resolveChannel(setting, pointers);
+  return { setting, channel, automatic, available };
+}
+
+// stores a site admin's channel choice, an empty value means automatic
+function setUpdateChannel(value) {
+  if (value !== "" && !channels.CHANNELS.includes(value)) throw new Error(`Unknown channel "${value}".`);
+  settings.setSetting("update_channel", value);
+}
+
+// section: choosing and verifying the manifest
+
+// reads one release's signed_updates.json and refuses it unless the
+// signature holds
 // see docs/Why.md#why-is-fetchverifiedmanifest-always-re-fetched-instead-of-cached
-async function fetchVerifiedManifest() {
-  const release = await fetchLatestVersionRelease();
-  // guaranteed to exist: fetchLatestVersionRelease only returns a
-  // release that has this asset
+async function fetchManifestOfRelease(release) {
+  // guaranteed to exist: both callers only pass a release that has this asset
   const asset = release.assets.find((a) => a.name === "signed_updates.json");
+  if (!asset) throw new Error(`The release ${release.tag_name} has no signed_updates.json asset.`);
   const manifest = await fetchGithubJson(asset.browser_download_url, "dcs-webgui-auth-gate-update-check");
   if (!verifyManifest(manifest)) throw new Error("signed_updates.json failed signature verification.");
+  return manifest;
+}
+
+// the verified manifest this gate is offered on its channel, or null
+// when its channel has nothing to offer yet
+async function fetchVerifiedManifest() {
+  const record = await fetchVerifiedChannelRecord();
+  const { channel } = channels.resolveChannel(settings.getSetting("update_channel"), record ? record.channels : {});
+
+  // case: no record, alpha follows the newest release like before
+  if (!record) {
+    if (channel !== "alpha") throw new Error(`No channel record has been published, so the ${channel} channel has nothing to offer.`);
+    return fetchManifestOfRelease(await fetchLatestVersionRelease());
+  }
+
+  // case: a record, the channel's own tier and the more mature ones
+  const offer = channels.pickOffer(record.channels, channel);
+  if (!offer) return null;
+  const url = `${GITHUB_API_BASE}/repos/${GITHUB_REPO}/releases/tags/${offer.version}`;
+  const res = await fetchGithub(url, "dcs-webgui-auth-gate-update-check");
+  if (res.status === 404) throw new Error(`The ${offer.tier} pointer names ${offer.version}, but no release with that tag was found.`);
+  if (!res.ok) throw new Error(`${url} returned ${res.status}`);
+  const manifest = await fetchManifestOfRelease(await res.json());
+  // the signed manifest decides, the tag is only where it was found
+  if (manifest.version !== offer.version) {
+    throw new Error(`The ${offer.tier} pointer names ${offer.version}, but that release holds ${manifest.version}.`);
+  }
   return manifest;
 }
 
@@ -141,15 +234,22 @@ function setLastCheckedAt(at) {
   db.prepare("UPDATE update_state SET last_checked_at = ? WHERE id = 1").run(at);
 }
 
+// the last offered version that was logged as not newer, see checkForUpdate
+let lastIgnoredOffer = null;
+
 // the hourly poll, also callable directly for an admin's "check now"
 // see docs/Why.md#why-does-checkforupdate-re-throw-its-own-errors
 async function checkForUpdate() {
   const now = new Date().toISOString();
   try {
     const manifest = await fetchVerifiedManifest();
-    const hasUpdate = isVersionGreater(manifest.version, getCurrentVersion());
-    if (isVersionGreater(getCurrentVersion(), manifest.version)) {
+    // case: the channel has nothing to offer, so there is no update
+    const hasUpdate = manifest ? isVersionGreater(manifest.version, getCurrentVersion()) : false;
+    // said once per offered version, a gate that is ahead of its channel
+    // after a switch would otherwise log this every hour
+    if (manifest && isVersionGreater(getCurrentVersion(), manifest.version) && manifest.version !== lastIgnoredOffer) {
       console.warn(`Offered version ${manifest.version} is not newer than the current ${getCurrentVersion()}, ignoring.`);
+      lastIgnoredOffer = manifest.version;
     }
     setUpdateState({
       lastCheckedAt: now,
@@ -344,6 +444,8 @@ async function applyUpdate() {
     }
     assertActiveSlotWritable();
     const manifest = await fetchVerifiedManifest();
+    // case: the channel offers nothing, so there is nothing to install
+    if (!manifest) throw new Error("The update channel has no release to offer, nothing to install.");
     console.debug(`Update: verified manifest for version ${manifest.version}.`);
     // refuses a downgrade the same way checkForUpdate does, the only
     // check that actually gates an install, regardless of which path
@@ -410,6 +512,8 @@ module.exports = {
   downloadAndVerify,
   verifyManifest,
   fetchVerifiedManifest,
+  getChannelState,
+  setUpdateChannel,
   checkForUpdate,
   startHourlyCheck,
   relayAgentUpdate,
