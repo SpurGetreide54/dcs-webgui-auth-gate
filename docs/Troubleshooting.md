@@ -101,8 +101,8 @@ loaded, so the move is staged and runs when the server stops. See
 
 ## A merge of two library mods is refused
 
-The mod library page has **Merge** on each mod. It moves the files of one
-version into a version of another mod. See
+On the mod library page, press **Edit** on a mod. At the bottom of its card
+**Merge** moves the files of one version into a version of another mod. See
 [Why does a merge need the server stopped?](Why.md#why-does-a-merge-need-the-server-stopped).
 
 | Message | Cause and fix |
@@ -120,9 +120,9 @@ dropped.
 
 ## A folder of a library version cannot be moved to another place
 
-Each version on the mod library page lists its folders, such as
-`Mods/tech/<name>`. The field and **Move folder** change where a server
-puts that folder, for example from `Mods/tech/X` to `Mods/aircraft/X` or to
+Press **Edit** on a mod of the mod library page. Each version lists its
+folders, such as `Mods/tech/<name>`. The field and **Move folder** change
+where a server puts that folder, for example from `Mods/tech/X` to `Mods/aircraft/X` or to
 `CoreMods/aircraft/X`. The first part has to be `Mods`, `CoreMods` or
 `Liveries`.
 
