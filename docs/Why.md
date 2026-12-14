@@ -602,11 +602,13 @@ no re-require needed, for every caller at once.
 
 ## Why does the auth-gate relay the agent's update?
 
-The agent has no internet access of its own by design, kept off the
-host's internet-facing side (see
+The agent needs no internet access for its own update, and the host
+is kept off the internet-facing side (see
 [Deployment Topology](Deployment-Topology.md)).<br>The auth-gate is
 the one that reaches GitHub, so it hands the bytes onward over the
-existing internal auth-gate to agent channel instead.
+existing internal auth-gate to agent channel instead. Downloading a mod
+from a link is the one job that gives the agent an outbound request, see
+[Why does the agent fetch mod links from the internet?](#why-does-the-agent-fetch-mod-links-from-the-internet).
 
 ## Why does the agent verify the staged build's signature itself?
 
@@ -2254,3 +2256,19 @@ start, so a test can flip it without a second process.
 While a download runs, a delete of that version is refused. Files taken
 from under a running zip make it fail half way, and the browser would be
 left with a reset connection after a long wait.
+
+## Why does the agent fetch mod links from the internet?
+
+Mods are big, often several gigabytes. Sending one through the browser and the
+gate uses the admin's own upload line, while a file that already sits in a
+cloud folder needs only its link.<br>So the agent downloads the link on the DCS
+host. It is the first request the agent makes to the internet by itself. Its
+own update still goes through the gate.<br>The risk is that a user makes the
+agent ask for an address the user cannot reach.
+The agent refuses private, loopback and link-local addresses, also after a
+redirect, and a download must announce its size (see
+[Why does the agent refuse private addresses and links without a size?](#why-does-the-agent-refuse-private-addresses-and-links-without-a-size)).
+Only an account with the mod library permission can start one.<br>
+An upload through the gate needs no outbound access. A host owner who blocks
+outbound traffic for the agent loses only the link download, and the upload of
+an archive from the browser still works.
