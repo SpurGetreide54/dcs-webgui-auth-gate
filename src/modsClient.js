@@ -41,6 +41,35 @@ const disable = (instance, modId, requestedBy) => call("POST", `/admin/mods/serv
 const adopt = (instance, rel, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/adopt`, { rel, modId: modId || undefined, requestedBy });
 const deleteFromLibrary = (modId, version) => call("DELETE", `/admin/mods/library/${enc(modId)}${version ? `/${enc(version)}` : ""}`);
 
+// section: downloading a version
+
+// asks the agent for one version as a zip, answers { ok: true, res } with the body still unread
+// only the wait for the headers has a deadline, a big zip may stream for as long as it needs
+// see docs/Why.md#why-doesnt-the-mission-download-have-a-body-stream-timeout
+async function openDownload(modId, version, requestedBy) {
+  if (!agentClient.isConfigured()) return { ok: false, unreachable: true, error: "The mission agent is not configured." };
+  const headersController = new AbortController();
+  const headersTimeout = setTimeout(() => headersController.abort(), MOD_TIMEOUT_MS);
+  let res;
+  try {
+    res = await agentClient.agentFetch(`/admin/mods/library/${enc(modId)}/${enc(version)}/download?requestedBy=${enc(requestedBy || "")}`, { signal: headersController.signal });
+  } catch (err) {
+    return { ok: false, unreachable: true, error: `The mission agent cannot be reached: ${err.message}` };
+  } finally {
+    clearTimeout(headersTimeout);
+  }
+  if (res.ok) return { ok: true, res };
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  // case: an agent from before downloads answers 404 with no code
+  if (res.status === 404 && !(data && data.code)) return { ok: false, unsupported: true, error: "The mission agent is too old for mod downloads. Update it." };
+  return { ok: false, code: data && data.code, error: (data && data.error) || `The mission agent answered ${res.status}.` };
+}
+
 // section: the install job
 
 const installStatus = () => call("GET", "/admin/mods/install");
@@ -85,6 +114,7 @@ module.exports = {
   disable,
   adopt,
   deleteFromLibrary,
+  openDownload,
   installStatus,
   installStart,
   installAddPart,

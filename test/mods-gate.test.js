@@ -49,6 +49,15 @@ async function postForm(url, fields, cookie) {
   return { res, text: await follow.text() };
 }
 
+// follows the redirect of a get and returns the page after it, flash included
+async function postFollow(url, cookie) {
+  const res = await fetch(`${base}${url}`, { headers: { Cookie: cookie }, redirect: "manual" });
+  if (res.status !== 302) return `status ${res.status}`;
+  const flashCookie = (res.headers.get("set-cookie") || "").split(";")[0];
+  const follow = await fetch(new URL(res.headers.get("location"), base), { headers: { Cookie: [cookie, flashCookie].filter(Boolean).join("; ") } });
+  return follow.text();
+}
+
 // puts files into one library version
 function addVersion(modId, version, files) {
   const dir = path.join(savedGames, "_mod-library", modId, "versions", version);
@@ -292,5 +301,109 @@ test("the mods page says a change waits for a restart only when the server start
     assert.doesNotMatch(await (await get("/s/two/mods", holder.cookie)).text(), /waiting for a restart/);
   } finally {
     agentApp.locals.statusManager = original;
+  }
+});
+
+test("a library admin downloads a version as a zip, and the page offers the button", async () => {
+  const lib = makeAdmin("dl-lib", { library: true });
+  const plain = makeAdmin("dl-plain");
+  addVersion("dlmod", "1", { "Mods/tech/Dl/a.lua": "download-content" });
+  const page = await (await get("/admin/mods", lib.cookie)).text();
+  assert.match(page, /action="\/admin\/mods\/dlmod\/versions\/1\/download"/);
+
+  const res = await get("/admin/mods/dlmod/versions/1/download", lib.cookie);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/zip");
+  assert.match(res.headers.get("content-disposition") || "", /filename="dlmod-1\.zip"/);
+  const body = Buffer.from(await res.arrayBuffer());
+  assert.ok(body.includes("Mods/tech/Dl/a.lua"));
+  assert.ok(body.includes("download-content"));
+
+  // without the library permission there is no download
+  assert.equal((await get("/admin/mods/dlmod/versions/1/download", plain.cookie)).status, 403);
+  // a bad id never reaches the agent
+  assert.equal((await get("/admin/mods/dlmod/versions/..%2Fx/download", lib.cookie)).status, 400);
+});
+
+test("a server page downloads only what is assigned to that server", async () => {
+  const lib = makeAdmin("dl-srv-lib", { library: true });
+  const holder = makeAdmin("dl-srv-holder");
+  const other = makeAdmin("dl-srv-other");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  serversDb.setPermission(other.id, serverId("two"), "mods", true);
+  addVersion("dlassigned", "1", { "Mods/tech/DlA/a.lua": "assigned-content" });
+  addVersion("dlassigned", "2", { "Mods/tech/DlA/a.lua": "assigned-content-two" });
+  addVersion("dlfree", "1", { "Mods/tech/DlF/a.lua": "free-content" });
+  await postForm("/admin/mods/dlassigned/assign", { server: String(serverId("one")) }, lib.cookie);
+
+  const page = await (await get("/s/one/mods", holder.cookie)).text();
+  assert.match(page, /action="\/s\/one\/mods\/dlassigned\/download"/);
+  assert.doesNotMatch(page, /dlfree\/download/);
+
+  const res = await get("/s/one/mods/dlassigned/download?version=2", holder.cookie);
+  assert.equal(res.status, 200);
+  assert.ok(Buffer.from(await res.arrayBuffer()).includes("assigned-content-two"));
+
+  // a mod that is not assigned here is refused with a line on the page
+  let out = await postFollow("/s/one/mods/dlfree/download?version=1", holder.cookie);
+  assert.match(out, /not assigned to this server/);
+  // another server's mods permission does not help
+  assert.equal((await get("/s/one/mods/dlassigned/download?version=1", other.cookie)).status, 403);
+  // a version that does not exist comes back as a line on the page
+  out = await postFollow("/s/one/mods/dlassigned/download?version=9", holder.cookie);
+  assert.match(out, /not in the library/);
+});
+
+test("with downloads off the buttons are gone and the route says why", async () => {
+  const lib = makeAdmin("dl-off-lib", { library: true });
+  const holder = makeAdmin("dl-off-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  addVersion("dloff", "1", { "Mods/tech/DlOff/a.lua": "a" });
+  await postForm("/admin/mods/dloff/assign", { server: String(serverId("one")) }, lib.cookie);
+  process.env.AGENT_MOD_DOWNLOADS = "off";
+  try {
+    assert.doesNotMatch(await (await get("/admin/mods", lib.cookie)).text(), /dloff\/versions\/1\/download/);
+    assert.doesNotMatch(await (await get("/s/one/mods", holder.cookie)).text(), /dloff\/download/);
+    assert.match(await postFollow("/admin/mods/dloff/versions/1/download", lib.cookie), /Mod downloads are turned off/);
+    assert.match(await postFollow("/s/one/mods/dloff/download?version=1", holder.cookie), /Mod downloads are turned off/);
+  } finally {
+    delete process.env.AGENT_MOD_DOWNLOADS;
+  }
+  assert.match(await (await get("/admin/mods", lib.cookie)).text(), /dloff\/versions\/1\/download/);
+});
+
+test("deleting a version is refused while a download of it runs", async () => {
+  const lib = makeAdmin("dl-held-lib", { library: true });
+  addVersion("dlheld", "1", { "Mods/tech/DlHeld/big.bin": Buffer.alloc(32 * 1024 * 1024, 2) });
+  const controller = new AbortController();
+  const res = await fetch(`${base}/admin/mods/dlheld/versions/1/download`, { headers: { Cookie: lib.cookie }, signal: controller.signal });
+  const reader = res.body.getReader();
+  await reader.read();
+  const out = await postForm("/admin/mods/dlheld/versions/1/delete", {}, lib.cookie);
+  assert.match(out.text, /A download of this mod is running/);
+  controller.abort();
+  await reader.cancel().catch(() => {});
+});
+
+test("an agent from before downloads shows no button, and a direct call says to update it", async () => {
+  const lib = makeAdmin("dl-old-lib", { library: true });
+  // a stand-in agent that knows the library list but answers 404 with no code for anything else
+  const http = require("node:http");
+  const old = http.createServer((req, res) => {
+    if (req.url === "/admin/mods/library") return res.setHeader("Content-Type", "application/json"), res.end(JSON.stringify({ mods: [{ id: "oldmod", name: "oldmod", versions: [{ id: "1", enabledOn: [] }] }] }));
+    res.statusCode = 404;
+    res.end("Not found");
+  });
+  await new Promise((resolve) => old.listen(0, "127.0.0.1", resolve));
+  const real = process.env.MISSION_AGENT_URL;
+  process.env.MISSION_AGENT_URL = `http://127.0.0.1:${old.address().port}`;
+  try {
+    const page = await (await get("/admin/mods", lib.cookie)).text();
+    assert.match(page, /oldmod/);
+    assert.doesNotMatch(page, /versions\/1\/download/);
+    assert.match(await postFollow("/admin/mods/oldmod/versions/1/download", lib.cookie), /too old for mod downloads/);
+  } finally {
+    process.env.MISSION_AGENT_URL = real;
+    await new Promise((resolve) => old.close(resolve));
   }
 });

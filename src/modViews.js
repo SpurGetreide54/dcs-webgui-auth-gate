@@ -25,7 +25,7 @@ function flashLines({ error, notice }) {
 
 // the library, one card per mod: versions, where each is on, and the servers it is assigned to
 // servers are rows with id, name and instance_name, assignments maps a mod id to a set of server ids
-function modLibraryPage({ admin, library, problem, servers, assignments, error, notice }) {
+function modLibraryPage({ admin, library, downloads = false, problem, servers, assignments, error, notice }) {
   const nameOfInstance = new Map(servers.map((s) => [s.instance_name, s.name]));
 
   const cards = (library ? library.mods : [])
@@ -38,7 +38,7 @@ function modLibraryPage({ admin, library, problem, servers, assignments, error, 
           return `<tr>
           <td>${escapeHtml(v.id)}</td>
           <td>${on || "nowhere"}</td>
-          <td class="mod-actions"><form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete" class="inline-form">
+          <td class="mod-actions">${downloads ? `<form method="get" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/download" class="inline-form"><button type="submit">Download</button></form>` : ""}<form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete" class="inline-form">
             <button type="submit" class="destructive" ${v.enabledOn.length ? 'disabled title="Switch it off on every server first"' : ""}>Delete version</button>
           </form></td>
         </tr>`;
@@ -86,7 +86,7 @@ ${body}`,
 
 // the mods of one server: assigned ones with their switch, and folders put there by hand
 // mods are the assigned library mods with .on set to the running version or null
-function serverModsPage({ admin, server, mods, missing, handInstalled, canRestart = false, restartNeeded = false, serverState = null, problem, error, notice }) {
+function serverModsPage({ admin, server, mods, missing, handInstalled, downloads = false, canRestart = false, restartNeeded = false, serverState = null, problem, error, notice }) {
   const libraryLink = admin.can_manage_mod_library ? ' <a href="/admin/mods">Open the mod library</a> to assign mods to servers.' : "";
   const slug = encodeURIComponent(server.slug);
 
@@ -110,10 +110,18 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, canRestar
             <button type="submit">Switch off</button>
           </form>`
         : "";
+      // a download form with its own version picker, shown only when the agent allows downloads
+      const download = downloads && mod.versions.length
+        ? `<form method="get" action="/s/${slug}/mods/${encodeURIComponent(mod.id)}/download" class="inline-form">
+            <select name="version" aria-label="Version of ${escapeHtml(mod.name)} to download">${options}</select>
+            <button type="submit">Download</button>
+          </form>`
+        : "";
       return `<tr>
         <td>${escapeHtml(mod.name)}</td>
         <td>${status}</td>
         <td class="mod-actions">${picker}${off}</td>
+        ${downloads ? `<td class="mod-actions">${download}</td>` : ""}
         <td class="mod-actions mod-remove">
           <form method="post" action="/s/${slug}/mods/remove" class="inline-form" onsubmit="return confirm(${escapeHtml(JSON.stringify(`Remove ${mod.name} from this server? It is switched off here and stays in the library. Only a library admin can assign it to this server again.`))})">
             <input type="hidden" name="mod_id" value="${escapeHtml(mod.id)}">
@@ -124,8 +132,10 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, canRestar
     })
     .join("");
 
+  // the download column exists only when the agent allows downloads
+  const columns = downloads ? 5 : 4;
   const missingRows = missing
-    .map((id) => `<tr><td>${escapeHtml(id)}</td><td colspan="3">Assigned, but no longer in the library.</td></tr>`)
+    .map((id) => `<tr><td>${escapeHtml(id)}</td><td colspan="${columns - 1}">Assigned, but no longer in the library.</td></tr>`)
     .join("");
 
   const handRows = handInstalled
@@ -144,8 +154,8 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, canRestar
   const body = problem
     ? problemBox(problem)
     : `<table>
-  <thead><tr><th>Mod</th><th>State</th><th></th><th></th></tr></thead>
-  <tbody>${rows}${missingRows || ""}${rows || missingRows ? "" : `<tr><td colspan="4">No mod is assigned to this server. A library admin assigns mods.${libraryLink}</td></tr>`}</tbody>
+  <thead><tr><th>Mod</th><th>State</th><th></th>${downloads ? "<th></th>" : ""}<th></th></tr></thead>
+  <tbody>${rows}${missingRows || ""}${rows || missingRows ? "" : `<tr><td colspan="${columns}">No mod is assigned to this server. A library admin assigns mods.${libraryLink}</td></tr>`}</tbody>
 </table>
 ${
   handInstalled.length

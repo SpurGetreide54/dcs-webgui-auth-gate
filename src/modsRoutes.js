@@ -3,6 +3,8 @@
 // see docs/Why.md#why-does-the-agent-keep-mods-in-one-library-and-link-them-into-servers
 
 const express = require("express");
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
 const auth = require("./auth");
 const flash = require("./flash");
 const serversDb = require("./servers");
@@ -29,9 +31,33 @@ function serverIdsFrom(body) {
 // registers every mod route on the app, after login is required
 // requireServerAccess is the gate's own per-server permission check
 function register(app, { requireServerAccess }) {
+  // section: downloading a version, shared by the library page and a server page
+
+  // streams one version from the agent to the browser, or sends the user back with a flash line
+  // see docs/Why.md#why-can-the-agent-turn-mod-downloads-off
+  async function relayDownload(req, res, { modId, version, backUrl }) {
+    if (!isId(modId) || !isId(version)) return res.status(400).send("Invalid id.");
+    const opened = await modsClient.openDownload(modId, version, req.admin.username);
+    // case: the agent refused or could not be reached, nothing was sent yet
+    if (!opened.ok) {
+      flash.setFlash(res, { error: opened.error });
+      return res.redirect(backUrl);
+    }
+    console.log(`mods: ${req.admin.username} started a download of ${modId} version ${version}`);
+    const disposition = opened.res.headers.get("content-disposition");
+    res.set("Content-Type", opened.res.headers.get("content-type") || "application/zip");
+    if (disposition) res.set("Content-Disposition", disposition);
+    // a failure after the first byte resets the connection, the browser never sees a clean but cut zip
+    await pipeline(Readable.fromWeb(opened.res.body), res).catch((err) => res.destroy(err));
+  }
+
   // section: the library, for accounts with the library permission
 
   const libraryGuard = auth.requireModLibraryManager;
+
+  app.get("/admin/mods/:modId/versions/:version/download", libraryGuard, asyncHandler(async (req, res) => {
+    await relayDownload(req, res, { modId: req.params.modId, version: req.params.version, backUrl: "/admin/mods" });
+  }));
 
   app.get("/admin/mods", libraryGuard, asyncHandler(async (req, res) => {
     const result = await modsClient.listLibrary();
@@ -39,6 +65,7 @@ function register(app, { requireServerAccess }) {
       modViews.modLibraryPage({
         admin: req.admin,
         library: result.ok ? result.data : null,
+        downloads: result.ok && result.data.downloadsEnabled === true,
         problem: result.ok ? null : result.error,
         servers: serversDb.getAllServers(),
         assignments: modsDb.getAssignmentsByMod(),
@@ -259,6 +286,7 @@ function register(app, { requireServerAccess }) {
         mods,
         missing,
         handInstalled,
+        downloads: !problem && library.data.downloadsEnabled === true,
         canRestart,
         restartNeeded,
         serverState: canRestart ? serverState : null,
@@ -270,6 +298,18 @@ function register(app, { requireServerAccess }) {
 
   // true when the library admins assigned this mod to the server
   const isAssigned = (req, modId) => modsDb.getAssignedModIds(req.dcsServer.id).includes(modId);
+
+  // a server page may download only what is assigned to that server
+  app.get("/s/:slug/mods/:modId/download", serverGuard, asyncHandler(async (req, res) => {
+    const modId = req.params.modId;
+    if (!isId(modId)) return res.status(400).send("Invalid id.");
+    // case: the mod is not assigned here
+    if (!isAssigned(req, modId)) {
+      flash.setFlash(res, { error: "That mod is not assigned to this server." });
+      return res.redirect(modsUrl(req));
+    }
+    await relayDownload(req, res, { modId, version: typeof req.query.version === "string" ? req.query.version : "", backUrl: modsUrl(req) });
+  }));
 
   app.post("/s/:slug/mods/enable", serverGuard, form, asyncHandler(async (req, res) => {
     const { mod_id: modId, version } = req.body || {};
