@@ -21,6 +21,8 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const DEFAULT_ADOPT_VERSION = "1";
 // the errors windows gives for a rename of a folder that holds a file open
 const LOCK_CODES = ["EPERM", "EBUSY", "EACCES"];
+// the longest display name of a mod, the same as the install page takes
+const MAX_NAME_LENGTH = 100;
 
 // section: small helpers
 
@@ -463,6 +465,28 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     return { mods };
   }
 
+  // sets the display name of a mod, the id and every file stay as they are
+  // see docs/Why.md#why-can-a-mod-be-renamed-but-not-its-id
+  async function renameMod({ modId, name }) {
+    const bad = checkIds(modId);
+    if (bad) return bad;
+    const clean = typeof name === "string" ? name.trim() : "";
+    // case: no name, too long, or a control character in it
+    if (clean === "" || clean.length > MAX_NAME_LENGTH || /[\u0000-\u001f\u007f]/.test(clean)) {
+      return fail("bad-name", `The name needs 1 to ${MAX_NAME_LENGTH} characters and no control character.`);
+    }
+    return exclusive(async () => {
+      const dir = modDir(modId);
+      const stat = await lstatOrNull(dir);
+      // case: no such mod
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return fail("not-found", `${modId} is not in the library.`);
+      const metaFile = path.join(dir, "mod.json");
+      const meta = await readJson(metaFile, {});
+      await writeJsonAtomic(metaFile, { ...(meta && typeof meta === "object" ? meta : {}), name: clean });
+      return { ok: true, modId, name: clean };
+    });
+  }
+
   // deletes one version, or the whole mod with no version given, while no server has it on
   async function deleteFromLibrary({ modId, version }) {
     const bad = checkIds(modId, version);
@@ -757,7 +781,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     }
   }
 
-  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, recover, openDownload };
+  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, renameMod, recover, openDownload };
 }
 
 module.exports = {

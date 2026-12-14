@@ -480,3 +480,29 @@ test("the server state reports when mods last changed", async () => {
   assert.ok((await engine.serverState(args())).changedAt > first);
   assert.equal((await engine.serverState({ instanceName: "Gone", instanceDir: path.join(root, "Gone") })).code, "no-instance");
 });
+
+test("renaming sets the display name, keeps the other keys and the id, and works while a version is on", async () => {
+  const { root, engine, args } = setup();
+  addVersion(root, "alpha", "1", { "Mods/tech/Alpha/a.lua": "a" });
+  fs.writeFileSync(path.join(root, "_mod-library", "alpha", "mod.json"), JSON.stringify({ name: "Old", created: 5 }));
+  await engine.enable(args({ modId: "alpha", version: "1" }));
+  const done = await engine.renameMod({ modId: "alpha", name: "  New name  " });
+  assert.deepEqual([done.ok, done.name], [true, "New name"]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "_mod-library", "alpha", "mod.json"), "utf8")), { name: "New name", created: 5 });
+  const library = await engine.listLibrary();
+  assert.deepEqual(library.mods.map((m) => [m.id, m.name, m.versions[0].enabledOn]), [["alpha", "New name", ["Srv"]]]);
+  // case: a mod with no mod.json gets one
+  addVersion(root, "beta", "1", { "Mods/tech/Beta/a.lua": "b" });
+  assert.equal((await engine.renameMod({ modId: "beta", name: "Beta" })).ok, true);
+});
+
+test("renaming refuses an empty, a long or a control-character name, a bad id and a missing mod", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "alpha", "1", { "Mods/tech/Alpha/a.lua": "a" });
+  for (const name of ["", "   ", "x".repeat(101), "a\nb", "a\u0000b", undefined, 5]) {
+    assert.equal((await engine.renameMod({ modId: "alpha", name })).code, "bad-name", JSON.stringify(name));
+  }
+  assert.equal((await engine.renameMod({ modId: "../x", name: "ok" })).code, "bad-id");
+  assert.equal((await engine.renameMod({ modId: "ghost", name: "ok" })).code, "not-found");
+  assert.equal((await engine.renameMod({ modId: "alpha", name: "x".repeat(100) })).ok, true);
+});
