@@ -229,9 +229,8 @@ entirely: this project already has a live deployment with real stored
 admin password hashes, and pre-hashing changes every hash's input
 going forward, needing a hash-version marker and a re-hash-on-login
 upgrade path for every account created before that shipped. That's
-real migration work, filed separately
-(`local-only/todo/pre-hash-passwords-before-bcrypt.md`) rather than
-bundled into this fix.
+real migration work, filed as a separate todo rather than bundled
+into this fix.
 
 The form fields show a plain hint instead of a `maxlength` attribute:
 HTML's `maxlength` counts UTF-16 code units, not bytes, so it can't
