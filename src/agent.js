@@ -542,6 +542,8 @@ const MOD_ERROR_STATUS = {
   "no-instance": 404,
   "not-staged": 404,
   "bad-name": 400,
+  "same-mod": 400,
+  "empty-version": 400,
   failed: 500,
 };
 
@@ -598,6 +600,14 @@ app.delete("/admin/mods/library/:modId/:version?", checkToken, asyncHandler(asyn
 app.post("/admin/mods/library/:modId/rename", checkToken, express.json(), asyncHandler(async (req, res) => {
   const result = await req.app.locals.modEngine.renameMod({ modId: req.params.modId, name: req.body?.name });
   if (result.ok) console.log(`mods: ${req.params.modId} is now called ${JSON.stringify(result.name)}, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendModResult(res, result);
+}));
+
+// folds one version of a library mod into a version of another
+app.post("/admin/mods/library/:modId/merge", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const { version, targetId, targetVersion } = req.body || {};
+  const result = await req.app.locals.modEngine.mergeMods({ sourceId: req.params.modId, sourceVersion: version, targetId, targetVersion });
+  if (result.ok) console.log(`mods: ${req.params.modId} version ${version} merged into ${targetId} version ${targetVersion}, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
   sendModResult(res, result);
 }));
 
@@ -1154,7 +1164,7 @@ if (require.main === module) {
   // a mod switch that a crash cut off is undone before anything else
   app.locals.modEngine
     .recover()
-    .then((undone) => undone.length && console.warn(`mods: undid ${undone.length} unfinished switch(es): ${undone.join(", ")}`))
+    .then((undone) => undone.length && console.warn(`mods: undid ${undone.length} unfinished change(s): ${undone.join(", ")}`))
     .catch((err) => console.error(`mods: recovery failed: ${err.message}`));
   // folders that waited for a restart move in when the server is down, a held one keeps waiting
   app.locals.modEngine

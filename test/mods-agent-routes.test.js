@@ -198,3 +198,20 @@ test("the adopt route takes a list of folders and moves them as one mod", async 
   assert.equal(fs.existsSync(path.join(root, "_mod-library", "Multi", "versions", "1", "CoreMods", "aircraft", "Multi", "x.lua")), true);
   assert.equal((await call("POST", "/admin/mods/server/Srv/adopt", { rels: [] })).status, 400);
 });
+
+test("the merge route needs the token and answers with the right status for each refusal", async () => {
+  assert.equal((await fetch(`${base}/admin/mods/library/mrg_b/merge`, { method: "POST" })).status, 401);
+  addVersion("mrg_a", "1", { "Mods/tech/MrgA/a.lua": "a" });
+  addVersion("mrg_b", "1", { "CoreMods/x/MrgB/b.lua": "b" });
+  const merge = (extra = {}) => call("POST", "/admin/mods/library/mrg_b/merge", { version: "1", targetId: "mrg_a", targetVersion: "1", requestedBy: "tester", ...extra });
+  assert.equal((await merge({ targetId: "mrg_b" })).status, 400);
+  assert.equal((await merge({ targetVersion: "9" })).status, 404);
+  assert.equal((await merge({ version: undefined })).status, 400);
+  const res = await merge();
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual([body.targetId, body.sourceRemoved], ["mrg_a", true]);
+  assert.equal(fs.existsSync(path.join(root, "_mod-library", "mrg_a", "versions", "1", "CoreMods", "x", "MrgB", "b.lua")), true);
+  assert.equal(fs.existsSync(path.join(root, "_mod-library", "mrg_b")), false);
+  assert.equal((await merge()).status, 404, "a second merge finds no source");
+});
