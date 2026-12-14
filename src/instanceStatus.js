@@ -27,7 +27,7 @@ const MAX_NAMES = 100;
 
 // one result as the gate gets it, the colour is a name the page styles
 function result(state, color, text, extra = {}) {
-  return { state, color, text, players: null, maxPlayers: null, ...extra };
+  return { state, color, text, players: null, maxPlayers: null, startedAt: null, ...extra };
 }
 
 // the players on a server, not counting the server itself
@@ -119,13 +119,24 @@ function createStatusManager({
   }
 
   // works out one instance from scratch, never throws
+  // the start of its process is added to every answer that has a process
   async function compute(instanceName) {
+    let list;
     let pids;
     try {
-      pids = matchInstanceProcesses(await getProcesses(), instanceName);
+      list = await getProcesses();
+      pids = matchInstanceProcesses(list, instanceName);
     } catch (err) {
       return result("unknown", "grey", `Unknown, ${err.message}`);
     }
+    const answer = await computeWithProcess(instanceName, pids);
+    // case: exactly one process, its start time tells a page when a change came after it
+    const proc = pids.length === 1 ? list.find((p) => p.pid === pids[0]) : null;
+    return proc ? { ...answer, startedAt: proc.startedAt ?? null } : answer;
+  }
+
+  // the answer for an instance whose matching process ids are known
+  async function computeWithProcess(instanceName, pids) {
     // case: no process, the restart overlay may still turn this into "restarting"
     if (pids.length === 0) {
       silent.delete(instanceName);

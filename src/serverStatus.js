@@ -9,7 +9,7 @@ const STATUS_TIMEOUT_MS = 15000;
 
 // a status that tells the page nothing is known, with the reason as its text
 function unknown(text) {
-  return { state: "unknown", color: "grey", text: `Unknown, ${text}`, players: null, maxPlayers: null };
+  return { state: "unknown", color: "grey", text: `Unknown, ${text}`, players: null, maxPlayers: null, startedAt: null };
 }
 
 // one status per server slug, never throws

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { createStatusManager, countPlayers, readMaxPlayers, NOT_RESPONDING_MS, CACHE_MS, RESTART_GRACE_MS } = require("../src/instanceStatus");
 
 // a server process the way the process list reports it
-const proc = (pid, name) => ({ pid, commandLine: `"C:\\DCS\\bin\\DCS_server.exe" --server --norender -w ${name}` });
+const proc = (pid, name, startedAt = null) => ({ pid, commandLine: `"C:\\DCS\\bin\\DCS_server.exe" --server --norender -w ${name}`, startedAt });
 
 // a manager with a fake clock and a fake control port, answers by uri
 function makeManager({ processes = [], answers = {}, port = 8088, restartStatus } = {}) {
@@ -71,7 +71,18 @@ test("a running mission is green with the players and the limit", async () => {
     answers: { getSimulatorMode: 4, getPauseState: false, getPlayers: players(4), getServerSettings: { settings: { maxPlayers: 16 } } },
   });
   const out = await s.manager.statuses(["A"]);
-  assert.deepEqual(out.A, { state: "running", color: "green", text: "Running", players: 3, maxPlayers: 16, paused: false });
+  assert.deepEqual(out.A, { state: "running", color: "green", text: "Running", players: 3, maxPlayers: 16, startedAt: null, paused: false });
+});
+
+test("a server with one process carries the start of that process, one without carries null", async () => {
+  const s = makeManager({ processes: [proc(10, "A", 1700000000000), proc(11, "B", 1700000005000), proc(12, "B", 1700000009000)], answers: { getSimulatorMode: 0 } });
+  const out = await s.manager.statuses(["A", "B", "C"]);
+  // case: one process, its start time
+  assert.equal(out.A.startedAt, 1700000000000);
+  // case: two processes claim the name, none can be told apart
+  assert.equal(out.B.startedAt, null);
+  // case: no process
+  assert.equal(out.C.startedAt, null);
 });
 
 test("mode 5 is running too, and a paused mission says Paused", async () => {

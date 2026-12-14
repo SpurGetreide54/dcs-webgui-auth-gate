@@ -84,7 +84,8 @@ function matchInstanceProcesses(processes, instanceName) {
   return pids;
 }
 
-// turns the json that powershell printed into [{ pid, commandLine }]
+// turns the json that powershell printed into [{ pid, commandLine, startedAt }]
+// startedAt is the start of the process in milliseconds, or null when unknown
 // powershell prints nothing for no match and a bare object for one match
 function parseProcessList(stdout) {
   const text = String(stdout || "").trim();
@@ -93,7 +94,7 @@ function parseProcessList(stdout) {
   const rows = Array.isArray(parsed) ? parsed : [parsed];
   return rows
     .filter((row) => row && Number.isInteger(row.ProcessId))
-    .map((row) => ({ pid: row.ProcessId, commandLine: row.CommandLine || "" }));
+    .map((row) => ({ pid: row.ProcessId, commandLine: row.CommandLine || "", startedAt: Number.isFinite(row.Started) ? row.Started : null }));
 }
 
 // lists every running dcs server process with its command line
@@ -101,7 +102,7 @@ function listDcsServerProcesses() {
   // the script goes in as an encoded command, so no quoting can break it
   const script =
     `Get-CimInstance -ClassName Win32_Process -Filter "Name='${DCS_SERVER_EXE}'" | ` +
-    "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+    "Select-Object ProcessId, CommandLine, @{Name='Started';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress";
   const encoded = Buffer.from(script, "utf16le").toString("base64");
   return new Promise((resolve, reject) => {
     execFile(

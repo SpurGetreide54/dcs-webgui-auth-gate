@@ -38,10 +38,11 @@ test("a server started without -w is never matched", () => {
 test("parseProcessList reads nothing, one object and a list, and a missing command line", () => {
   assert.deepEqual(restart.parseProcessList(""), []);
   assert.deepEqual(restart.parseProcessList("  \r\n"), []);
-  assert.deepEqual(restart.parseProcessList('{"ProcessId":7,"CommandLine":"x -w a"}'), [{ pid: 7, commandLine: "x -w a" }]);
+  assert.deepEqual(restart.parseProcessList('{"ProcessId":7,"CommandLine":"x -w a"}'), [{ pid: 7, commandLine: "x -w a", startedAt: null }]);
+  assert.equal(restart.parseProcessList('{"ProcessId":7,"CommandLine":"x","Started":1700000000000}')[0].startedAt, 1700000000000);
   assert.deepEqual(
     restart.parseProcessList('[{"ProcessId":7,"CommandLine":null},{"ProcessId":8,"CommandLine":"y"}]'),
-    [{ pid: 7, commandLine: "" }, { pid: 8, commandLine: "y" }]
+    [{ pid: 7, commandLine: "", startedAt: null }, { pid: 8, commandLine: "y", startedAt: null }]
   );
   assert.throws(() => restart.parseProcessList("not json"));
 });
