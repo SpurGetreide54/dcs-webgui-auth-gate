@@ -279,6 +279,8 @@ ul.server-list li.server-row {
   border-radius: 6px;
 }
 .mod-card h2 { margin-top: 0; }
+/* the server choice is only as wide as its boxes, not as wide as the table above it */
+.mod-card fieldset { width: fit-content; }
 .mod-card fieldset label { display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 1rem; }
 .mod-card form + form { margin-top: 0.75rem; }
 /* forms inside a mod card have no panel of their own, and their buttons keep a small natural size */
