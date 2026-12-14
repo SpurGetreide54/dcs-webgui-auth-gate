@@ -97,7 +97,7 @@ loaded, so the move is staged and runs when the server stops. See
 | The folder is listed under "Waiting for the next restart" | Restart the server from its restart page, or stop it by hand and press **Try now**. |
 | After a restart the folder still waits, "Last try" says a file is in use | The server started again before the move ran, or something else holds a file. Stop the server, press **Try now**, then start it. |
 | "Last try" names another reason | The folder is gone, or the library has a mod of that name now. Press **Cancel**, the folder stays as it is. |
-| One mod has a folder under `Mods` and one under `CoreMods` | Move them one after the other and give each its own library name. The library cannot join them into one mod yet. |
+| One mod has a folder under `Mods` and one under `CoreMods` | Tick both under "Installed by hand" and press **Move the ticked folders into the library as one mod**. Moved one by one, they become two library mods. |
 
 ## A restart stopped the server and it did not come back
 
