@@ -1413,10 +1413,14 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
     const failedCheckRes = await postAndFollowFlash(`${base}/admin/update/check`, { method: "POST", headers: { Cookie: siteAdminCookie } });
     assert.match(await failedCheckRes.text(), /Check failed/, "a check that fails signature verification must not report success");
 
-    // a genuinely newer, properly-signed release, only runs where the
-    // real signing key exists, same gating convention as update-check.test.js
-    const REAL_PRIVATE_KEY_PATH = path.join(__dirname, "..", "local-only", "keys", "key-rotation-primary.pem");
-    if (fs.existsSync(REAL_PRIVATE_KEY_PATH)) {
+    // a genuinely newer, properly-signed release, signed with a throwaway key
+    // that key_state trusts for this block only, so no real key is needed
+    const trustedBefore = db.prepare("SELECT primary_public_key_pem, primary_rotated_at FROM key_state WHERE id = 1").get();
+    const throwawayKeys = crypto.generateKeyPairSync("ed25519");
+    db.prepare("UPDATE key_state SET primary_public_key_pem = ? WHERE id = 1").run(
+      throwawayKeys.publicKey.export({ type: "spki", format: "pem" }).toString()
+    );
+    try {
       serveDummyManifest(
         {
           version: "9.9.9-found",
@@ -1424,13 +1428,19 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
           needs_service_update: false,
           downloads: [{ artifact: "auth-gate", url: "https://example.test/a.tar.gz", sha256: "a".repeat(64) }],
         },
-        crypto.createPrivateKey(fs.readFileSync(REAL_PRIVATE_KEY_PATH, "utf8"))
+        throwawayKeys.privateKey
       );
       const foundCheckRes = await fetch(`${base}/admin/update/check`, { method: "POST", headers: { Cookie: siteAdminCookie } });
       assert.equal(foundCheckRes.status, 200);
       assert.match(await foundCheckRes.text(), /9\.9\.9-found/);
       const dashAfterCheckNow = await (await fetch(`${base}/`, { headers: { Cookie: siteAdminCookie } })).text();
       assert.match(dashAfterCheckNow, /href="\/admin\/update"/, "update nav item must appear after a manual check finds an update");
+    } finally {
+      // put the seeded key back so nothing later trusts the throwaway one
+      db.prepare("UPDATE key_state SET primary_public_key_pem = ?, primary_rotated_at = ? WHERE id = 1").run(
+        trustedBefore.primary_public_key_pem,
+        trustedBefore.primary_rotated_at
+      );
     }
 
     db.prepare("UPDATE update_state SET available_version = NULL, changelog_url = NULL WHERE id = 1").run();
