@@ -39,8 +39,10 @@ install through `/admin/servers/webgui-sync`.
   (packed into a zip when more than one is requested at once), reads and
   writes the server's `autoexec.cfg` to check and assign its webgui port,
   relays control-port traffic from the auth-gate, and can read and tar up
-  a DCS install's WebGUI folder for `webgui-sync`. A shared token
-  authenticates it. It has no accounts and no login, and "deleting" a
+  a DCS install's WebGUI folder for `webgui-sync`. It also keeps a library
+  of mods and links them into each server's folder, runs a restart
+  countdown with chat warnings, and answers the state of each server.
+  A shared token authenticates it. It has no accounts and no login, and "deleting" a
   mission only ever moves it into a `.trash/` subfolder, never unlinks it
   — see the comments in that file for why.
 
@@ -53,7 +55,10 @@ install through `/admin/servers/webgui-sync`.
   and, separately, four mission-management permissions per server —
   upload, view, download, delete. `view` is what actually gates reaching
   a server's missions page; the other three each show or hide their own
-  part of it. Access to one server says nothing about any other. Managed
+  part of it. Two more per-server grants cover restarting the server and
+  its mods, and one account-wide grant covers the mod library. Mods run
+  code on the DCS host, so nobody gets those grants automatically. Access
+  to one server says nothing about any other. Managed
   from a popup on each admin's row in `/admin/accounts`, not inline
   checkboxes — there are too many permissions now for that to stay
   readable.
