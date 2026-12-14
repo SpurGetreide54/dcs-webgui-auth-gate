@@ -53,33 +53,78 @@ function mergeForm(mod, allMods) {
   </form>`;
 }
 
-// the library, one card per mod: versions, where each is on, and the servers it is assigned to
+// the library, one card per mod: a read view, and the form view for the one mod being edited
 // servers are rows with id, name and instance_name, assignments maps a mod id to a set of server ids
-function modLibraryPage({ admin, library, downloads = false, problem, servers, assignments, error, notice }) {
+// editId names the mod in edit mode, none or an unknown id shows every card as a read view
+function modLibraryPage({ admin, library, downloads = false, problem, servers, assignments, editId = null, error, notice }) {
   const nameOfInstance = new Map(servers.map((s) => [s.instance_name, s.name]));
 
-  const cards = (library ? library.mods : [])
-    .map((mod) => {
-      const modUrl = encodeURIComponent(mod.id);
-      const assigned = assignments.get(mod.id) || new Set();
-      const versionRows = mod.versions
-        .map((v) => {
-          const on = v.enabledOn.map((i) => escapeHtml(nameOfInstance.get(i) || i)).join(", ");
-          return `<tr>
+  // the name and the id with one button at the right, Edit in the read view and Done in the edit view
+  const cardHead = (mod, button) => `<div class="mod-card-head">
+    <h2>${escapeHtml(mod.name)} <span class="hint">${escapeHtml(mod.id)}</span></h2>
+    ${button}
+  </div>`;
+
+  // the card of a mod that is not being edited, nothing on it changes anything but delete version
+  const readCard = (mod) => {
+    const modUrl = encodeURIComponent(mod.id);
+    const assigned = assignments.get(mod.id) || new Set();
+    const rows = mod.versions
+      .map((v) => {
+        const on = v.enabledOn.map((i) => escapeHtml(nameOfInstance.get(i) || i)).join(", ");
+        const download = downloads ? `<form method="get" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/download" class="inline-form"><button type="submit">Download</button></form>` : "";
+        return `<tr>
+          <td>${escapeHtml(v.id)}</td>
+          <td>${on || "nowhere"}</td>
+          <td class="mod-spacer"></td>
+          <td class="mod-actions">${download}</td>
+          <td class="mod-actions"><form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete" class="inline-form">
+            <button type="submit" class="destructive" ${v.enabledOn.length ? 'disabled title="Switch it off on every server first"' : ""}>Delete version</button>
+          </form></td>
+        </tr>`;
+      })
+      .join("");
+    const serverNames = servers.filter((s) => assigned.has(s.id)).map((s) => escapeHtml(s.name)).join(", ");
+    // the folders of the newest version, the one a switch-on picks first
+    const newest = mod.versions.at(-1);
+    // an agent from before the folder list sends none
+    const paths = newest && (newest.folders || []).length ? newest.folders.map(escapeHtml).join(", ") : "no folder";
+    const edit = `<form method="get" action="/admin/mods" class="inline-form"><input type="hidden" name="edit" value="${escapeHtml(mod.id)}"><button type="submit" class="neutral">Edit</button></form>`;
+    return `<section class="mod-card">
+  ${cardHead(mod, edit)}
+  <table>
+    <thead><tr><th>Version</th><th>On for</th><th class="mod-spacer"></th><th></th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5">No version.</td></tr>'}</tbody>
+  </table>
+  <p class="hint mod-line">Servers: ${serverNames || "no server"}</p>
+  <p class="hint mod-line">Installs to: ${paths}</p>
+</section>`;
+  };
+
+  // the card of the one mod in edit mode, every form that changes the mod is here
+  const editCard = (mod) => {
+    const modUrl = encodeURIComponent(mod.id);
+    const assigned = assignments.get(mod.id) || new Set();
+    const versionRows = mod.versions
+      .map((v) => {
+        const on = v.enabledOn.map((i) => escapeHtml(nameOfInstance.get(i) || i)).join(", ");
+        return `<tr>
           <td>${escapeHtml(v.id)}</td>
           <td>${on || "nowhere"}</td>
           <td class="mod-actions">${downloads ? `<form method="get" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/download" class="inline-form"><button type="submit">Download</button></form>` : ""}<form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete" class="inline-form">
+            <input type="hidden" name="edit" value="1">
             <button type="submit" class="destructive" ${v.enabledOn.length ? 'disabled title="Switch it off on every server first"' : ""}>Delete version</button>
           </form></td>
         </tr>${folderRows(modUrl, v)}`;
-        })
-        .join("");
-      const boxes = servers
-        .map((s) => `<label><input type="checkbox" name="server" value="${s.id}" ${assigned.has(s.id) ? "checked" : ""}> ${escapeHtml(s.name)}</label>`)
-        .join("");
-      const anyOn = mod.versions.some((v) => v.enabledOn.length);
-      return `<section class="mod-card">
-  <h2>${escapeHtml(mod.name)} <span class="hint">${escapeHtml(mod.id)}</span></h2>
+      })
+      .join("");
+    const boxes = servers
+      .map((s) => `<label><input type="checkbox" name="server" value="${s.id}" ${assigned.has(s.id) ? "checked" : ""}> ${escapeHtml(s.name)}</label>`)
+      .join("");
+    const anyOn = mod.versions.some((v) => v.enabledOn.length);
+    const done = '<form method="get" action="/admin/mods" class="inline-form"><button type="submit" class="neutral">Done</button></form>';
+    return `<section class="mod-card">
+  ${cardHead(mod, done)}
   <form method="post" action="/admin/mods/${modUrl}/rename" class="inline-form">
     <input type="text" name="name" value="${escapeHtml(mod.name)}" maxlength="100" aria-label="Name of ${escapeHtml(mod.id)}">
     <button type="submit">Rename</button>
@@ -98,8 +143,9 @@ function modLibraryPage({ admin, library, downloads = false, problem, servers, a
     <button type="submit" class="destructive" ${anyOn ? 'disabled title="Switch it off on every server first"' : ""}>Delete mod and all versions</button>
   </form>
 </section>`;
-    })
-    .join("");
+  };
+
+  const cards = (library ? library.mods : []).map((mod) => (mod.id === editId ? editCard(mod) : readCard(mod))).join("");
 
   const body = problem
     ? problemBox(problem)

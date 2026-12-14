@@ -64,12 +64,19 @@ function register(app, { requireServerAccess }) {
     await relayDownload(req, res, { modId: req.params.modId, version: req.params.version, backUrl: "/admin/mods" });
   }));
 
+  // the library page with one mod in edit mode, kept in the address so only one can be open
+  const editUrl = (modId) => `/admin/mods?edit=${encodeURIComponent(modId)}`;
+
   app.get("/admin/mods", libraryGuard, asyncHandler(async (req, res) => {
     const result = await modsClient.listLibrary();
+    // case: the edit value is a mod in the library, anything else shows the read view
+    const wanted = typeof req.query.edit === "string" && isId(req.query.edit) ? req.query.edit : null;
+    const editId = wanted && result.ok && result.data.mods.some((m) => m.id === wanted) ? wanted : null;
     res.send(
       modViews.modLibraryPage({
         admin: req.admin,
         library: result.ok ? result.data : null,
+        editId,
         downloads: result.ok && result.data.downloadsEnabled === true,
         problem: result.ok ? null : result.error,
         servers: serversDb.getAllServers(),
@@ -200,7 +207,7 @@ function register(app, { requireServerAccess }) {
     } else {
       flash.setFlash(res, { error: result.error });
     }
-    res.redirect("/admin/mods");
+    res.redirect(editUrl(modId));
   }));
 
   // moves a mod's own folder to another place inside one version
@@ -210,7 +217,7 @@ function register(app, { requireServerAccess }) {
     const { from, to } = req.body || {};
     if (typeof from !== "string" || typeof to !== "string") {
       flash.setFlash(res, { error: "The folder and its new place are needed." });
-      return res.redirect("/admin/mods");
+      return res.redirect(editUrl(modId));
     }
     const result = await modsClient.moveFolder(modId, version, from, to.trim(), req.admin.username);
     if (result.ok) {
@@ -219,7 +226,7 @@ function register(app, { requireServerAccess }) {
     } else {
       flash.setFlash(res, { error: result.error });
     }
-    res.redirect("/admin/mods");
+    res.redirect(editUrl(modId));
   }));
 
   // folds one version of a mod into a version of another, the server assignments follow
@@ -232,7 +239,7 @@ function register(app, { requireServerAccess }) {
     const [targetId, targetVersion] = typeof target === "string" ? target.split("|") : [];
     if (!isId(version) || !isId(targetId) || !isId(targetVersion)) {
       flash.setFlash(res, { error: "Pick a version and the mod to merge it into." });
-      return res.redirect("/admin/mods");
+      return res.redirect(editUrl(sourceId));
     }
     const result = await modsClient.mergeMods(sourceId, version, targetId, targetVersion, req.admin.username);
     if (result.ok) {
@@ -240,10 +247,12 @@ function register(app, { requireServerAccess }) {
       if (result.data.sourceRemoved) modsDb.moveAssignments(sourceId, targetId);
       console.log(`mods: ${req.admin.username} merged ${sourceId} version ${version} into ${targetId} version ${targetVersion}`);
       flash.setFlash(res, { notice: `${sourceId} version ${version} is part of ${targetId} version ${targetVersion} now.${result.data.sourceRemoved ? ` ${sourceId} is gone from the library.` : ""}` });
-    } else {
-      flash.setFlash(res, { error: result.error });
+      // case: a merge ends the edit, the source may be gone
+      return res.redirect("/admin/mods");
     }
-    res.redirect("/admin/mods");
+    // case: a refused merge stays in edit mode, the form is still there to change
+    flash.setFlash(res, { error: result.error });
+    res.redirect(editUrl(sourceId));
   }));
 
   // saves which servers may use a mod, switching it off where it loses access
@@ -285,27 +294,30 @@ function register(app, { requireServerAccess }) {
     console.log(`mods: ${req.admin.username} saved the servers of ${modId}`);
     if (problems.length) flash.setFlash(res, { error: `Some servers were left as they were. ${problems.join(" ")}` });
     else flash.setFlash(res, { notice: "Servers saved." });
-    res.redirect("/admin/mods");
+    res.redirect(editUrl(modId));
   }));
 
   // deletes one version, or with no version the whole mod
   async function deleteFromLibrary(req, res, version) {
     const modId = req.params.modId;
     if (!isId(modId) || (version !== undefined && !isId(version))) return res.status(400).send("Invalid id.");
+    // a version deleted from the edit view stays in the edit view while the mod exists
+    const fromEdit = version !== undefined && (req.body || {}).edit === "1";
     const result = await modsClient.deleteFromLibrary(modId, version);
     if (!result.ok) {
       flash.setFlash(res, { error: result.error });
-      return res.redirect("/admin/mods");
+      return res.redirect(fromEdit ? editUrl(modId) : "/admin/mods");
     }
     // case: the mod is gone from the library, its assignments go too
     const after = await modsClient.listLibrary();
-    if (after.ok && !after.data.mods.some((m) => m.id === modId)) modsDb.removeMod(modId);
+    const gone = after.ok && !after.data.mods.some((m) => m.id === modId);
+    if (gone) modsDb.removeMod(modId);
     console.log(`mods: ${req.admin.username} deleted ${modId}${version ? ` version ${version}` : ""}`);
     flash.setFlash(res, { notice: version ? `Version ${version} deleted.` : "Mod deleted." });
-    res.redirect("/admin/mods");
+    res.redirect(fromEdit && !gone ? editUrl(modId) : "/admin/mods");
   }
 
-  app.post("/admin/mods/:modId/versions/:version/delete", libraryGuard, asyncHandler(async (req, res) => {
+  app.post("/admin/mods/:modId/versions/:version/delete", libraryGuard, form, asyncHandler(async (req, res) => {
     await deleteFromLibrary(req, res, req.params.version);
   }));
 

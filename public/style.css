@@ -287,6 +287,16 @@ ul.server-list li.server-row {
 .mod-card form:not(.inline-form) { padding: 0; background: none; border: none; max-width: none; }
 .mod-card form > button { align-self: flex-start; padding: 0.4rem 1rem; }
 .mod-card td button { padding: 0.3rem 0.9rem; }
+/* the card head holds the name at the left and one button at the right */
+.mod-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.mod-card-head .inline-form { margin-right: 0; }
+/* the spacer column takes the free width, the buttons of a row sit at the right edge */
+.mod-spacer { width: 100%; }
+/* the two read-only lines under a card's table */
+.mod-line { margin: 0.5rem 0 0; }
+/* a light grey button for a step that changes nothing, such as Edit and Done */
+button.neutral { background: #c8ccd0; color: #1f2225; }
+button.neutral:hover { background: #dadde0; }
 /* each folder of a version has its own line under the hint */
 .folder-row { margin-top: 0.4rem; }
 /* a button inside a small form is centred beside its field, not pinned to the top */

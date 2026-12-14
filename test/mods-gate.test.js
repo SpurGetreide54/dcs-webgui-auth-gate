@@ -339,7 +339,7 @@ test("the library page renames a mod and keeps its id, and only the library perm
   const lib = makeAdmin("rename-lib", { library: true });
   const plain = makeAdmin("rename-plain");
   addVersion("renmod", "1", { "Mods/tech/Ren/a.lua": "a" });
-  assert.match(await (await get("/admin/mods", lib.cookie)).text(), /action="\/admin\/mods\/renmod\/rename"/);
+  assert.match(await (await get("/admin/mods?edit=renmod", lib.cookie)).text(), /action="\/admin\/mods\/renmod\/rename"/);
   const out = await postForm("/admin/mods/renmod/rename", { name: "A <b>fine</b> name" }, lib.cookie);
   assert.match(out.text, /renmod is now called A &lt;b&gt;fine&lt;\/b&gt; name/);
   assert.doesNotMatch(out.text, /<b>fine<\/b>/);
@@ -356,7 +356,7 @@ test("merging two library mods moves the assignments and shows the form only wit
   addVersion("mgate_b", "1", { "CoreMods/x/MgB/b.lua": "b" });
   await postForm("/admin/mods/mgate_b/assign", { server: [String(serverId("one")), String(serverId("two"))] }, lib.cookie);
   await postForm("/admin/mods/mgate_a/assign", { server: String(serverId("one")) }, lib.cookie);
-  const page = await (await get("/admin/mods", lib.cookie)).text();
+  const page = await (await get("/admin/mods?edit=mgate_b", lib.cookie)).text();
   assert.match(page, /action="\/admin\/mods\/mgate_b\/merge"/);
   assert.match(page, /<option value="mgate_a\|1">mgate_a \(mgate_a\) version 1<\/option>/);
   const out = await postForm("/admin/mods/mgate_b/merge", { version: "1", target: "mgate_a|1" }, lib.cookie);
@@ -379,7 +379,7 @@ test("the library page lists the folders of a version and moves one, and refuses
   const lib = makeAdmin("folder-lib", { library: true });
   const plain = makeAdmin("folder-plain");
   addVersion("fgate", "1", { "Mods/tech/FGate/a.lua": "a" });
-  const page = await (await get("/admin/mods", lib.cookie)).text();
+  const page = await (await get("/admin/mods?edit=fgate", lib.cookie)).text();
   assert.match(page, /action="\/admin\/mods\/fgate\/versions\/1\/folder"/);
   assert.match(page, /<input type="hidden" name="from" value="Mods\/tech\/FGate">/);
   assert.match(page, /<input type="text" name="to" value="Mods\/tech\/FGate"/);
@@ -393,12 +393,84 @@ test("the library page lists the folders of a version and moves one, and refuses
   serversDb.setPermission(holder.id, serverId("one"), "mods", true);
   modsDb.setAssigned(serverId("one"), "fgate", true);
   await postForm("/s/one/mods/enable", { mod_id: "fgate", version: "1" }, holder.cookie);
-  assert.match(await (await get("/admin/mods", lib.cookie)).text(), /<button type="submit" disabled title="Switch it off on every server first">Move folder<\/button>/);
+  assert.match(await (await get("/admin/mods?edit=fgate", lib.cookie)).text(), /<button type="submit" disabled title="Switch it off on every server first">Move folder<\/button>/);
   assert.match((await postForm("/admin/mods/fgate/versions/1/folder", { from: "CoreMods/aircraft/FGate", to: "Mods/tech/FGate" }, lib.cookie)).text, /is on for Inst_One/);
   // case: a bad form, a bad id, and no permission
   assert.match((await postForm("/admin/mods/fgate/versions/1/folder", {}, lib.cookie)).text, /The folder and its new place are needed/);
   assert.equal((await postForm("/admin/mods/..%2Fx/versions/1/folder", { from: "a", to: "b" }, lib.cookie)).res.status, 400);
   assert.equal((await postForm("/admin/mods/fgate/versions/1/folder", { from: "a", to: "b" }, plain.cookie)).res.status, 403);
+});
+
+test("the library page reads as a list, and one mod at a time opens in edit mode", async () => {
+  const lib = makeAdmin("view-lib", { library: true });
+  addVersion("view_a", "1", { "Mods/tech/ViewA/a.lua": "1" });
+  addVersion("view_a", "2", { "Mods/aircraft/ViewA/a.lua": "2", "CoreMods/aircraft/ViewA/b.lua": "2" });
+  addVersion("view_b", "1", { "Mods/tech/ViewB/b.lua": "b" });
+  await postForm("/admin/mods/view_a/assign", { server: String(serverId("one")) }, lib.cookie);
+  const read = await (await get("/admin/mods", lib.cookie)).text();
+  const card = (html, id) => html.split('<section class="mod-card">').find((c) => c.includes(`<span class="hint">${id}</span>`));
+  // case: the read card has the name, the versions, the servers and the newest version's folders, and nothing to change
+  const a = card(read, "view_a");
+  assert.match(a, /<td>1<\/td>/);
+  assert.match(a, /<td>2<\/td>/);
+  assert.match(a, /Servers: Server One/);
+  assert.match(a, /Installs to: Mods\/aircraft\/ViewA, CoreMods\/aircraft\/ViewA/);
+  assert.doesNotMatch(a, /Mods\/tech\/ViewA/, "only the newest version's folders");
+  assert.match(a, /<button type="submit" class="neutral">Edit<\/button>/);
+  assert.match(a, /<input type="hidden" name="edit" value="view_a">/);
+  assert.match(a, /Delete version/);
+  assert.doesNotMatch(a, /<input type="text"|name="server"|\/rename|\/merge|\/assign|Delete mod and all versions|Move folder/);
+  assert.match(card(read, "view_b"), /Servers: no server/);
+  // case: edit mode opens one card, the others stay read-only
+  const editing = await (await get("/admin/mods?edit=view_a", lib.cookie)).text();
+  const ea = card(editing, "view_a");
+  assert.match(ea, /<button type="submit" class="neutral">Done<\/button>/);
+  assert.match(ea, /\/admin\/mods\/view_a\/rename/);
+  assert.match(ea, /name="server"/);
+  assert.match(ea, /Delete mod and all versions/);
+  assert.match(ea, /Move folder/);
+  assert.match(ea, /<input type="hidden" name="edit" value="1">/, "delete version asks to stay in edit mode");
+  assert.doesNotMatch(card(editing, "view_b"), /\/rename|name="server"|Move folder/);
+  assert.match(card(editing, "view_b"), /Edit<\/button>/);
+  // case: an unknown or invalid value shows the read view and is not echoed
+  for (const value of ["ghost", "../x", "<script>alert(1)</script>"]) {
+    const page = await (await get(`/admin/mods?edit=${encodeURIComponent(value)}`, lib.cookie)).text();
+    assert.doesNotMatch(page, /Done<\/button>/, value);
+    assert.doesNotMatch(page, /<script>alert/, value);
+  }
+  assert.doesNotMatch(await (await get("/admin/mods?edit=a&edit=b", lib.cookie)).text(), /Done<\/button>/);
+});
+
+test("a change in edit mode lands in edit mode again, a merge or a deleted mod in the read view", async () => {
+  const lib = makeAdmin("land-lib", { library: true });
+  addVersion("land_a", "1", { "Mods/tech/LandA/a.lua": "a" });
+  addVersion("land_a", "2", { "Mods/tech/LandA/a.lua": "a2" });
+  addVersion("land_b", "1", { "Mods/tech/LandB/b.lua": "b" });
+  const where = async (url, fields) => {
+    const res = await fetch(`${base}${url}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: lib.cookie },
+      body: new URLSearchParams(fields),
+      redirect: "manual",
+    });
+    return [res.status, res.headers.get("location")];
+  };
+  assert.deepEqual(await where("/admin/mods/land_a/rename", { name: "Land" }), [302, "/admin/mods?edit=land_a"]);
+  assert.deepEqual(await where("/admin/mods/land_a/rename", { name: "" }), [302, "/admin/mods?edit=land_a"]);
+  assert.deepEqual(await where("/admin/mods/land_a/versions/1/folder", { from: "Mods/tech/LandA", to: "Mods/aircraft/LandA" }), [302, "/admin/mods?edit=land_a"]);
+  assert.deepEqual(await where("/admin/mods/land_a/assign", { server: String(serverId("one")) }), [302, "/admin/mods?edit=land_a"]);
+  // case: a refused merge stays in edit mode, a merge that worked leaves it
+  assert.deepEqual(await where("/admin/mods/land_a/merge", { version: "1", target: "nonsense" }), [302, "/admin/mods?edit=land_a"]);
+  assert.deepEqual(await where("/admin/mods/land_a/merge", { version: "9", target: "land_b|1" }), [302, "/admin/mods?edit=land_a"]);
+  assert.deepEqual(await where("/admin/mods/land_b/merge", { version: "1", target: "land_a|2" }), [302, "/admin/mods"]);
+  // case: a version deleted from edit mode stays there, from the read view it does not
+  assert.deepEqual(await where("/admin/mods/land_a/versions/1/delete", { edit: "1" }), [302, "/admin/mods?edit=land_a"]);
+  addVersion("land_a", "3", { "Mods/tech/LandA3/a.lua": "a3" });
+  assert.deepEqual(await where("/admin/mods/land_a/versions/3/delete", {}), [302, "/admin/mods"]);
+  // case: the last version goes with the mod, even from edit mode the page falls back
+  assert.deepEqual(await where("/admin/mods/land_a/versions/2/delete", { edit: "1" }), [302, "/admin/mods"]);
+  addVersion("land_c", "1", { "Mods/tech/LandC/c.lua": "c" });
+  assert.deepEqual(await where("/admin/mods/land_c/delete", { edit: "1" }), [302, "/admin/mods"]);
 });
 
 test("a bad id or path in a form is refused before the agent is asked", async () => {
