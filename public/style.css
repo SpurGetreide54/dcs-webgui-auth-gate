@@ -288,9 +288,8 @@ ul.server-list li.server-row {
 .mod-card td { padding-top: 0.4rem; padding-bottom: 0.4rem; }
 .mod-card td .inline-form { margin-right: 0; }
 .mod-card td.mod-actions { text-align: right; }
-/* forms in one action cell sit on one line, with a gap between them */
-.mod-card td.mod-actions .inline-form { vertical-align: middle; }
-.mod-card td.mod-actions .inline-form + .inline-form { margin-left: 0.5rem; }
+/* a second form in one action cell sits beside the first, not under it (see form + form above) */
+.mod-card td.mod-actions .inline-form + .inline-form { margin-top: 0; margin-left: 0.5rem; }
 /* a small form inside a table row or header, no panel of its own */
 .inline-form, .restart-hint {
   display: inline-flex;
