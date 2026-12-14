@@ -12,8 +12,10 @@ const path = require("node:path");
 const STRUCTURE_ROOTS = ["mods", "coremods", "liveries", "scripts"];
 // folders a mod may never write into, same list as the engine's
 const FORBIDDEN_ROOTS = ["config", "logs", "_mod-library"];
-// the default place for a mod folder when the archive gives no structure
-const DEFAULT_MOD_PARENT = "Mods/tech";
+// the default group for a mod folder when the archive gives no structure and nothing hints at another
+const DEFAULT_GROUP = "tech";
+// how much of an entry.lua is read to guess the group
+const ENTRY_READ_BYTES = 256 * 1024;
 // how many wrapper folders are stripped at most, a loop guard
 const MAX_WRAPPERS = 5;
 // how deep and how many folders the search for mods inside a structure folder goes
@@ -31,6 +33,24 @@ async function listDir(dir) {
 // true when a folder name is safe to join into a path
 function isSafeSegment(segment) {
   return typeof segment === "string" && segment !== "" && segment !== "." && segment !== ".." && !/[\\/:*?"<>|\0]/.test(segment);
+}
+
+// the group a mod folder most likely belongs in, read from its entry.lua
+// answers { group, reason }, an aircraft calls make_flyable, anything else is tech
+async function guessGroup(dir) {
+  const names = await fs.readdir(dir);
+  const entry = names.find((n) => n.toLowerCase() === "entry.lua");
+  if (!entry) return { group: DEFAULT_GROUP, reason: "" };
+  const handle = await fs.open(path.join(dir, entry), "r");
+  try {
+    const buffer = Buffer.alloc(ENTRY_READ_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, ENTRY_READ_BYTES, 0);
+    // case: the plugin makes a flyable aircraft
+    if (/\bmake_flyable\s*\(/.test(buffer.subarray(0, bytesRead).toString("utf8"))) return { group: "aircraft", reason: "entry.lua calls make_flyable" };
+  } finally {
+    await handle.close();
+  }
+  return { group: DEFAULT_GROUP, reason: "" };
 }
 
 // the kind of mod folder a directory is, from the marker file inside it
@@ -117,7 +137,8 @@ async function analysePart(partDir, { fallbackName = "Mod" } = {}) {
   const rootKind = await markerKind(root);
   if (rootKind) {
     const folder = fallbackName;
-    items.push({ kind: rootKind, source: "", destination: destinationFor(rootKind, folder), guessed: true, name: folder });
+    const hint = rootKind === "mod" ? await guessGroup(root) : { group: DEFAULT_GROUP, reason: "" };
+    items.push({ kind: rootKind, source: "", destination: destinationFor(rootKind, folder, hint.group), guessed: true, name: folder, reason: hint.reason });
     return { ok: true, rootRel, wrappers, items, loose, forbidden };
   }
 
@@ -129,7 +150,10 @@ async function analysePart(partDir, { fallbackName = "Mod" } = {}) {
       continue;
     }
     const kind = entry.isDirectory() ? await markerKind(path.join(root, entry.name)) : null;
-    if (kind) items.push({ kind, source: entry.name, destination: destinationFor(kind, entry.name), guessed: true, name: entry.name });
+    if (kind) {
+      const hint = kind === "mod" ? await guessGroup(path.join(root, entry.name)) : { group: DEFAULT_GROUP, reason: "" };
+      items.push({ kind, source: entry.name, destination: destinationFor(kind, entry.name, hint.group), guessed: true, name: entry.name, reason: hint.reason });
+    }
     else loose.push({ source: entry.name });
   }
   return { ok: true, rootRel, wrappers, items, loose, forbidden };
@@ -137,9 +161,9 @@ async function analysePart(partDir, { fallbackName = "Mod" } = {}) {
 
 // the guessed destination of a mod folder or a livery folder
 // a livery needs its unit, which no archive says, so it is left for the user
-function destinationFor(kind, folderName) {
+function destinationFor(kind, folderName, group = DEFAULT_GROUP) {
   if (kind === "livery") return `Liveries/<unit>/${folderName}`;
-  return `${DEFAULT_MOD_PARENT}/${folderName}`;
+  return `Mods/${group}/${folderName}`;
 }
 
 // section: checking what the user chose
@@ -234,7 +258,7 @@ async function commitParts(plan, versionDir) {
 module.exports = {
   STRUCTURE_ROOTS,
   FORBIDDEN_ROOTS,
-  DEFAULT_MOD_PARENT,
+  DEFAULT_GROUP,
   analysePart,
   validateDestination,
   planCommit,

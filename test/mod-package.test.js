@@ -34,7 +34,7 @@ test("an archive with a wrapper folder around the mod folder is guessed into Mod
   assert.equal(result.ok, true);
   assert.deepEqual(result.wrappers, ["wrapper"]);
   assert.equal(result.rootRel, "wrapper");
-  assert.deepEqual(result.items, [{ kind: "mod", source: "AirPack", destination: "Mods/tech/AirPack", guessed: true, name: "AirPack" }]);
+  assert.deepEqual(result.items, [{ kind: "mod", source: "AirPack", destination: "Mods/tech/AirPack", guessed: true, name: "AirPack", reason: "" }]);
   assert.deepEqual(result.loose, []);
 });
 
@@ -47,6 +47,20 @@ test("an archive that already has the structure is kept as it is", async () => {
     ["structure", "Scripts", "Scripts", false],
   ]);
   assert.deepEqual(result.wrappers, []);
+});
+
+test("an unstructured mod that calls make_flyable is guessed into Mods/aircraft, with the reason", async () => {
+  const flat = makeTree({ "Heli/entry.lua": 'declare_plugin("Heli", {})\nmake_flyable("Heli", current_mod_path)', "Heli/a.txt": "a" });
+  const [item] = (await analysePart(flat)).items;
+  assert.equal(item.destination, "Mods/aircraft/Heli");
+  assert.equal(item.reason, "entry.lua calls make_flyable");
+  // the files of the archive lie flat, the fallback name is the folder
+  const loose = makeTree({ "entry.lua": "make_flyable ( 'x' )" });
+  assert.equal((await analysePart(loose, { fallbackName: "Plane" })).items[0].destination, "Mods/aircraft/Plane");
+  // a plain plugin, and a word that only contains the name, stay tech
+  const plain = makeTree({ "Pylons/entry.lua": 'declare_plugin("P", {})\n-- not_make_flyable_here\nplugin_done()' });
+  const [tech] = (await analysePart(plain)).items;
+  assert.deepEqual([tech.destination, tech.reason], ["Mods/tech/Pylons", ""]);
 });
 
 test("a structure folder lists the mod folders inside it, and stops at a marked folder", async () => {
