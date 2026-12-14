@@ -81,6 +81,17 @@ function Get-ChangedParameters {
     return $changed
 }
 
+# ---- the log text ----
+
+# removes the nul characters nssm leaves in its utf-16 output, null when nothing is left of the line
+function Get-CleanLogLine {
+    param([string]$Line)
+    $clean = $Line.Replace([string][char]0, "")
+    # branch: a line of nul characters only, the other half of a utf-16 line break
+    if ($Line.Length -gt 0 -and $clean.Length -eq 0) { return $null }
+    return $clean
+}
+
 # ---- checks of the form ----
 
 # lists what stops the form from being applied, empty when it can be
@@ -576,7 +587,8 @@ try {
             if ($IsErrorStream -and ($script:running.ErrorIsXml -or $line.StartsWith("#< CLIXML"))) {
                 $script:running.ErrorIsXml = $true
             } else {
-                Add-LogLine $line
+                $clean = Get-CleanLogLine $line
+                if ($null -ne $clean) { Add-LogLine $clean }
             }
             $Task = $Reader.ReadLineAsync()
         }
