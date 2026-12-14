@@ -54,16 +54,19 @@ been started with `-w <instance name>` and have a `webgui_port` in its
 `autoexec.cfg`, or the request is refused.<br>The agent only stops the
 process. A scheduled task per instance on the DCS host starts it again.
 
-## Mods permission
+## Mods permissions
 
-`mods` is the last per-server grant. It is stored and shown in the
-popup, and the mods pages that use it come with a later step of the same
-release.<br>**It allows running programs on the DCS host.** Every
-instance runs as one Windows user, so a `mods` grant on one server
-reaches all of them. The popup says so.
+Two grants cover mods. **Both allow running programs on the DCS host.**
+Every instance runs as one Windows user, so a grant on one server reaches
+all of them. The popup says so.
 
-Nobody gets `restart` or `mods` automatically, not even a site admin, and
-an upgrade never grants them.
+| Permission | Gates |
+|---|---|
+| Mod library (per account, not per server) | The `/admin/mods` page: installing a mod from an upload or a link, assigning it to servers, downloading a version and deleting a mod for every server. |
+| `mods` (per server) | The server's mods page: switching an assigned mod on or off, choosing its version, downloading a version, taking a mod off the server's list, and moving a hand-installed folder into the library. |
+
+Nobody gets `restart`, `mods` or the mod library automatically, not even
+a site admin, and an upgrade never grants them.
 
 ## Where this is managed
 
