@@ -306,6 +306,8 @@ td.mod-actions .inline-form { vertical-align: middle; }
   border: none;
 }
 .inline-form { margin-right: 0.5rem; }
+/* a form that follows a table gets room above it */
+.inline-form.below-table { margin-top: 1rem; }
 .inline-form .hint, .restart-hint .hint { margin: 0; }
 .inline-form select {
   background: var(--bg-shell-alt);

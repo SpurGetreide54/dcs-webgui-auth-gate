@@ -213,7 +213,7 @@ ${
 <p class="hint">These folders were put on the server directly. Moving one into the library keeps it working and lets you switch it off and on. A folder that the running server has open cannot move at once, it waits for the next restart.</p>
 <table><thead><tr><th>Folder</th><th></th></tr></thead><tbody>${handRows}</tbody></table>${
         handInstalled.length > 1
-          ? `<form id="adopt-several" method="post" action="/s/${slug}/mods/adopt" class="inline-form">
+          ? `<form id="adopt-several" method="post" action="/s/${slug}/mods/adopt" class="inline-form below-table">
   <span class="hint">One mod can sit in several folders, such as one under Mods and one under CoreMods. Tick them above and move them as one mod.</span>
   <input type="text" name="mod_id" maxlength="64" placeholder="Library name, optional" aria-label="Library name for the ticked folders">
   <button type="submit">Move the ticked folders into the library as one mod</button>
@@ -226,7 +226,7 @@ ${
     ? `<h2>Waiting for the next restart</h2>
 <p class="hint">The running server has these folders open, so Windows will not move them now. They move into the library under the name shown once the server has stopped, a restart from this site does that.${canRestart ? ` <a href="/s/${slug}/restart">Open the restart page.</a>` : ""} If you stopped the server by hand, press Try now.</p>
 <table><thead><tr><th>Folder</th><th>Library name</th><th>State</th><th></th></tr></thead><tbody>${pendingRows}</tbody></table>
-<form method="post" action="/s/${slug}/mods/pending/apply" class="inline-form"><button type="submit">Try now</button></form>`
+<form method="post" action="/s/${slug}/mods/pending/apply" class="inline-form below-table"><button type="submit">Try now</button></form>`
     : ""
 }`;
 
