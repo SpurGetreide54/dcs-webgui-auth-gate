@@ -1521,6 +1521,35 @@ one of them is a secret.
 Same shape as `scripts/linux/install.sh`, which takes its defaults from
 the deployed `.env`.
 
+## Why is the installer window a front end that runs install.ps1?
+
+The window (`scripts/windows/install-gui.ps1`) holds no install logic.<br>
+It reads the values of the installed service, shows them as fields and
+checkboxes, builds the parameters of `install.ps1` from what changed and
+runs it as a child process, showing the output in a log box.
+
+One script keeps the install behaviour (stop, copy, junction, service,
+firewall, stored values), so the command line and the window cannot drift
+apart, and the scripts that call `install.ps1` with parameters (the VM
+checks) test the same code a click runs. The alternative, moving the logic
+into functions that both share, would rewrite a tested script and would
+break the single `install-<version>.ps1` release file, which has to stay
+one file.
+
+Only the fields that differ from the stored values are passed. A left-out
+parameter keeps its stored value (see "Why does install.ps1 reuse the
+values of the installed service?"), so values the window does not show,
+like extra variables set by hand, stay as they are. A cleared field is
+passed empty, which is how that script drops a value. Unticking the
+"only accept the auth gate's address" box passes `Any`, because an empty
+address never widens a firewall rule on purpose (see "Why does install.ps1
+only update a firewall rule's scope when AuthGateAddress is passed?").
+
+The window gives the child its parameters as one `-EncodedCommand`, a
+base64 text of the whole call with every value as a quoted string literal.
+That avoids Windows command line quoting, where a value with a quote, a
+trailing backslash or a leading dash would be read wrong.
+
 ## Why does the agent run the restart countdown itself?
 
 The countdown lives in the agent on the DCS host, not in the auth gate.<br>
