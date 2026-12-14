@@ -2291,3 +2291,16 @@ folder that the server never loaded moves at once and nothing is staged.
 A restart takes at least a minute until the server loads mods again, and the
 move is one rename on the same volume, instant even for 8 GB, so the move
 is done long before. If it is not, it waits for the next stop.
+
+## Why can a mod be renamed but not its id?
+
+The name is the text on the pages and lives in one file, `mod.json`. The id is
+the folder name in the library, and everything else names it: the folder links
+on every server point into `_mod-library\<id>\versions\...`, each server's
+state file lists the mod by id, the gate keeps its server assignments by id,
+and the remembered destinations sit in the mod's folder.<br>An id change would
+need every server off, every link made again and every row rewritten, and a
+crash in the middle leaves links that point nowhere. It would buy nothing over
+a name, which people read and the id is only a key.<br>So the name changes at
+any time, also while a server runs, because no folder moves. A mod that needs
+another id is installed again under the new one.
