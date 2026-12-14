@@ -5,7 +5,7 @@ release, see [Upgrading](Upgrading.md).
 
 Upgrade before the next release after 1.6.0-alpha. It can be signed
 with a new key, which 1.5.0-alpha does not trust.<br>If you are too
-late for that, see [Installing by hand](Upgrading.md#installing-by-hand).
+late for that, see [Installing by hand](Installing-by-hand.md).
 
 The update page warns that this release needs a service change. Those
 are steps 3 and 4.
