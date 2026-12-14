@@ -1550,6 +1550,17 @@ base64 text of the whole call with every value as a quoted string literal.
 That avoids Windows command line quoting, where a value with a quote, a
 trailing backslash or a leading dash would be read wrong.
 
+## Why does only the installer window ask for administrator rights?
+
+The window starts itself again through the UAC prompt when it is not
+elevated. `install.ps1` and `uninstall.ps1` do not: they keep
+`#Requires -RunAsAdministrator` and stop with an error.<br>A script that a
+VM check or an automation runs must fail where it stands. A UAC prompt in a
+session nobody watches hangs the run instead, and the output of the
+elevated copy never reaches the shell that started it.<br>The window is
+for a person at the screen, who can answer the prompt, and the scripts it
+starts inherit its elevation.
+
 ## Why does the agent run the restart countdown itself?
 
 The countdown lives in the agent on the DCS host, not in the auth gate.<br>
