@@ -158,6 +158,13 @@ function Get-PackageProblems {
 
 # ---- what is installed ----
 
+# the token the agent really uses, a pinned one wins over the generated one in the file like in the agent
+function Get-EffectiveToken {
+    param([string]$Pinned, [string]$FromFile)
+    if ($Pinned) { return $Pinned }
+    return $FromFile
+}
+
 # the slot letter a junction target names, empty for anything else
 function Get-SlotFromTarget {
     param([string]$Target)
@@ -279,6 +286,13 @@ try {
             GateAddress     = $State.GateScope
             Token           = [string]$State.Stored["MISSION_AGENT_TOKEN"]
         }
+    }
+
+    # the token of the installed agent, from the service settings or the file the agent wrote
+    function Get-CurrentToken {
+        $pinned = ""
+        if ($script:state) { $pinned = [string]$script:state.Stored["MISSION_AGENT_TOKEN"] }
+        return Get-EffectiveToken -Pinned $pinned -FromFile (Read-AgentToken -InstallDir $InstallDir)
     }
 
     $LocalAddresses = @(Get-NetIPAddress -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
@@ -518,7 +532,7 @@ try {
         $script:ui.Start.Enabled = $idle -and $installed -and $script:state.Status -ne "Running"
         $script:ui.Stop.Enabled = $idle -and $installed -and $script:state.Status -eq "Running"
         $script:ui.OpenLog.Enabled = [bool](Test-Path "$InstallDir\agent.log")
-        $hasToken = [bool](Read-AgentToken -InstallDir $InstallDir)
+        $hasToken = [bool](Get-CurrentToken)
         $script:ui.ShowToken.Enabled = $hasToken
         $script:ui.CopyToken.Enabled = $hasToken
     }
@@ -631,7 +645,7 @@ try {
     $script:ui.TokenTimer.Interval = 500
     $script:ui.TokenTimer.Add_Tick({
         $script:waitTokenTries--
-        $token = Read-AgentToken -InstallDir $InstallDir
+        $token = Get-CurrentToken
         if ($token) {
             $script:ui.TokenTimer.Stop()
             $script:ui.TokenView.Text = $token
@@ -699,7 +713,7 @@ try {
     $script:ui.ShowToken.Add_Click({
         # branch: first press shows the token, the next one hides it again
         if ($script:ui.TokenView.UseSystemPasswordChar) {
-            $script:ui.TokenView.Text = Read-AgentToken -InstallDir $InstallDir
+            $script:ui.TokenView.Text = Get-CurrentToken
             $script:ui.TokenView.UseSystemPasswordChar = $false
             $script:ui.ShowToken.Text = "Hide token"
         } else {
@@ -708,7 +722,7 @@ try {
         }
     })
     $script:ui.CopyToken.Add_Click({
-        $token = Read-AgentToken -InstallDir $InstallDir
+        $token = Get-CurrentToken
         if ($token) { [System.Windows.Forms.Clipboard]::SetText($token) }
         $script:ui.Result.Text = "Token copied."
         $script:ui.Result.ForeColor = [System.Drawing.Color]::Black
