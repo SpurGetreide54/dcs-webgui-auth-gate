@@ -162,13 +162,17 @@ function buildSchedule(delaySeconds) {
 // section: the countdown
 
 // one place holding every running or finished countdown, per instance
-// secondMs and killGraceMs are overridden by tests, deps are injected
+// secondMs, killGraceMs, stopWaitMs and stopPollMs are overridden by tests, deps are injected
+// afterStop(instanceName) runs the work that waited for the server to stop, it answers { done, waiting }
 function createRestartManager({
   listProcesses = listDcsServerProcesses,
   kill = killProcess,
   chat = sendChat,
+  afterStop = async () => ({ done: 0, waiting: 0 }),
   secondMs = 1000,
   killGraceMs = 3000,
+  stopWaitMs = 20000,
+  stopPollMs = 1000,
 } = {}) {
   const jobs = new Map();
 
@@ -197,6 +201,27 @@ function createRestartManager({
     }
   }
 
+  // runs the work that waited for the stop, again and again while a file is still held
+  // answers the totals, or null when it failed, a failure never hides that the server was stopped
+  async function runAfterStop(job) {
+    const until = Date.now() + stopWaitMs;
+    let done = 0;
+    for (;;) {
+      let outcome;
+      try {
+        outcome = await afterStop(job.instanceName);
+      } catch (err) {
+        console.warn(`restart ${job.instanceName}: work after the stop failed: ${err.message}`);
+        return null;
+      }
+      done += (outcome && outcome.done) || 0;
+      const waiting = (outcome && outcome.waiting) || 0;
+      // case: nothing waits any more, or the time is up
+      if (waiting === 0 || Date.now() >= until) return { done, waiting };
+      await new Promise((resolve) => setTimeout(resolve, stopPollMs));
+    }
+  }
+
   // runs at zero: last line, a short pause, a fresh lookup, then the kill
   async function finish(job) {
     job.state = "restarting";
@@ -215,8 +240,11 @@ function createRestartManager({
       // case: exactly one match, stop it, the scheduled task starts it again
       } else {
         kill(pids[0]);
-        job.state = "restarted";
         job.result = `Stopped process ${pids[0]}. The scheduled task starts the server again.`;
+        const after = await runAfterStop(job);
+        if (after && after.done > 0) job.result += ` Moved ${after.done} staged folder(s) into the library.`;
+        if (after && after.waiting > 0) job.result += ` ${after.waiting} staged folder(s) still wait.`;
+        job.state = "restarted";
       }
     } catch (err) {
       job.state = "failed";

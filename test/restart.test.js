@@ -118,12 +118,15 @@ test("sendChat throws when the control port answers an error or nothing listens"
 const TEXTS = { warn: "in {time}", now: "now", cancelled: "cancelled" };
 
 // a manager wired to fakes, one millisecond stands for one second
-function fakeManager({ processes, afterKill, chatFails = false } = {}) {
+function fakeManager({ processes, afterKill, afterStop, chatFails = false } = {}) {
   const calls = { chat: [], kill: [] };
   let current = processes;
   const manager = restart.createRestartManager({
     secondMs: 1,
     killGraceMs: 1,
+    stopWaitMs: 40,
+    stopPollMs: 2,
+    ...(afterStop ? { afterStop } : {}),
     listProcesses: async () => (typeof current === "function" ? current() : current),
     kill: (pid) => calls.kill.push(pid),
     chat: async ({ port, text }) => {
@@ -260,4 +263,73 @@ test("a new manager, as after an agent restart, stops nothing", async () => {
   assert.equal(second.manager.status("inst").state, "idle");
   assert.deepEqual(second.calls.kill, []);
   await first.manager.cancel("inst", "cleanup");
+});
+
+test("the work that waited for the stop runs after the kill and is told in the result", async () => {
+  const order = [];
+  const { manager, calls } = fakeManager({
+    processes: ONE,
+    afterStop: async (name) => {
+      order.push(`after:${name}:kills=${calls.kill.length}`);
+      return { done: 2, waiting: 0 };
+    },
+  });
+  await manager.start(request({ delayMinutes: 0 }));
+  await wait(100);
+  assert.deepEqual(order, ["after:inst:kills=1"], "it ran once, after the kill, for this server");
+  const status = manager.status("inst");
+  assert.equal(status.state, "restarted");
+  assert.match(status.result, /Moved 2 staged folder\(s\) into the library/);
+  assert.doesNotMatch(status.result, /still wait/);
+});
+
+test("the work after the stop is tried again while a folder is still held, then given up", async () => {
+  let calls = 0;
+  const { manager } = fakeManager({ processes: ONE, afterStop: async () => (++calls < 3 ? { done: 0, waiting: 1 } : { done: 1, waiting: 0 }) });
+  await manager.start(request({ delayMinutes: 0 }));
+  await wait(150);
+  assert.equal(calls, 3);
+  assert.match(manager.status("inst").result, /Moved 1 staged folder/);
+
+  let tries = 0;
+  const stuck = fakeManager({ processes: ONE, afterStop: async () => (tries++, { done: 0, waiting: 1 }) });
+  await stuck.manager.start(request({ delayMinutes: 0 }));
+  await wait(200);
+  assert.ok(tries > 1 && tries < 40, `it stops trying when the time is up, tried ${tries} times`);
+  const status = stuck.manager.status("inst");
+  assert.equal(status.state, "restarted");
+  assert.match(status.result, /1 staged folder\(s\) still wait/);
+});
+
+test("a failing after-stop work never hides that the server was stopped", async () => {
+  const { manager, calls } = fakeManager({
+    processes: ONE,
+    afterStop: async () => {
+      throw new Error("disk gone");
+    },
+  });
+  await manager.start(request({ delayMinutes: 0 }));
+  await wait(100);
+  assert.deepEqual(calls.kill, [41]);
+  const status = manager.status("inst");
+  assert.equal(status.state, "restarted");
+  assert.doesNotMatch(status.result, /Moved|still wait/);
+});
+
+test("a restart that stops nothing runs no after-stop work", async () => {
+  let ran = false;
+  const { manager } = fakeManager({ processes: ONE, afterStop: async () => ((ran = true), { done: 0, waiting: 0 }) });
+  await manager.start(request({ delayMinutes: 0 }));
+  await wait(0);
+  assert.equal(ran, false, "not before the countdown ends");
+  await wait(100);
+  assert.equal(ran, true);
+  // a restart with no process left at zero stops nothing and moves nothing
+  let late = false;
+  const gone = fakeManager({ processes: ONE, afterStop: async () => ((late = true), { done: 0, waiting: 0 }) });
+  await gone.manager.start(request({ delayMinutes: 0 }));
+  gone.setProcesses([]);
+  await wait(100);
+  assert.equal(gone.manager.status("inst").state, "failed");
+  assert.equal(late, false);
 });
