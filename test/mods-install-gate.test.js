@@ -133,6 +133,8 @@ test("upload in pieces, review, add a second archive by link, install one mod wi
   const lib = makeAdmin("inst-lib", { library: true });
   const first = await postForm("/admin/mods/install/start", {}, lib.cookie);
   assert.match(first.text, /Upload from this computer/);
+  // the page script names the type itself, a sliced file has none
+  assert.match(first.text, /"Content-Type": "application\/octet-stream"/);
 
   const bytes = archive({ "wrapper/Heli/entry.lua": "e", "wrapper/Heli/Shapes/s.edm": "s" });
   await upload(lib.cookie, "Heli.zip", bytes, 20);
@@ -267,6 +269,26 @@ test("a piece that is out of order is answered with the agent's size", async () 
   const skipped = await fetch(`${base}/admin/mods/install/upload?name=Piece.zip&offset=50&total=100`, { method: "PUT", headers: { Cookie: lib.cookie, "Content-Type": "application/octet-stream" }, body: Buffer.alloc(10) });
   assert.equal(skipped.status, 409);
   assert.equal((await skipped.json()).size, 10);
+  await postForm("/admin/mods/install/cancel", {}, lib.cookie);
+});
+
+// a browser slices a file into a Blob with no type, so fetch sends the piece with no Content-Type
+test("a piece sent without a content type still arrives", async () => {
+  const lib = makeAdmin("inst-bare", { library: true });
+  await postForm("/admin/mods/install/start", {}, lib.cookie);
+  const piece = await fetch(`${base}/admin/mods/install/upload?name=Bare.zip&offset=0&total=10`, { method: "PUT", headers: { Cookie: lib.cookie }, body: new Blob([Buffer.alloc(10)]) });
+  const data = await piece.json();
+  assert.equal(piece.status, 200, JSON.stringify(data));
+  assert.equal(data.size, 10);
+  await postForm("/admin/mods/install/cancel", {}, lib.cookie);
+});
+
+// an empty piece is a fault, it must not read as "the agent has 0 bytes" and be sent again for ever
+test("an empty piece is refused", async () => {
+  const lib = makeAdmin("inst-empty", { library: true });
+  await postForm("/admin/mods/install/start", {}, lib.cookie);
+  const piece = await fetch(`${base}/admin/mods/install/upload?name=Empty.zip&offset=0&total=10`, { method: "PUT", headers: { Cookie: lib.cookie, "Content-Type": "application/octet-stream" }, body: Buffer.alloc(0) });
+  assert.equal(piece.status, 400);
   await postForm("/admin/mods/install/cancel", {}, lib.cookie);
 });
 

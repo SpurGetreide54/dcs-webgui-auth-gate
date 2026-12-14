@@ -129,7 +129,8 @@ function register(app, { requireServerAccess }) {
   }));
 
   // relays one piece of an upload to the agent, nothing is kept on the gate
-  app.put(`${INSTALL_URL}/upload`, libraryGuard, express.raw({ type: "*/*", limit: PIECE_LIMIT }), asyncHandler(async (req, res) => {
+  // a browser sends a sliced file with no content type, so the body is read whatever the type
+  app.put(`${INSTALL_URL}/upload`, libraryGuard, express.raw({ type: () => true, limit: PIECE_LIMIT }), asyncHandler(async (req, res) => {
     const name = req.query.name;
     const offset = Number(req.query.offset);
     const total = Number(req.query.total);
@@ -137,6 +138,8 @@ function register(app, { requireServerAccess }) {
       return res.status(400).json({ error: "The upload request is not valid.", code: "bad-range" });
     }
     const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    // case: an empty piece would read as "the agent still has 0 bytes" and be sent again for ever
+    if (bytes.length === 0) return res.status(400).json({ error: "The upload piece was empty.", code: "empty-piece" });
     const answer = await modsClient.uploadPiece({ name, offset, total, bytes });
     res.status(answer.status).json(answer.body);
   }));

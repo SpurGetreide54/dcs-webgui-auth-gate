@@ -323,7 +323,7 @@ function uploadScript() {
   async function sendPiece(file, offset) {
     var end = Math.min(offset + PIECE, file.size);
     var url = "/admin/mods/install/upload?name=" + encodeURIComponent(file.name) + "&offset=" + offset + "&total=" + file.size;
-    var res = await fetch(url, { method: "PUT", body: file.slice(offset, end), credentials: "same-origin" });
+    var res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file.slice(offset, end), credentials: "same-origin" });
     var data = {};
     try { data = await res.json(); } catch (e) { data = {}; }
     return { status: res.status, data: data };
@@ -344,6 +344,8 @@ function uploadScript() {
         continue;
       }
       if (answer.status < 200 || answer.status >= 300) throw new Error(answer.data.error || "The upload failed.");
+      // case: the agent took nothing, stop instead of sending the same piece again
+      if (typeof answer.data.size !== "number" || answer.data.size <= offset) throw new Error("The upload made no progress. Try again.");
       retries = 0;
       offset = answer.data.size;
       bar.value = offset;
