@@ -536,8 +536,7 @@ try {
         $command = New-InstallCommand -ScriptPath $ScriptPath -Parameters $Parameters
         $info = New-Object System.Diagnostics.ProcessStartInfo
         $info.FileName = $PowerShellExe
-        # text output, an encoded command otherwise writes its streams as xml to the error stream
-        $info.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $(ConvertTo-EncodedCommand $command)"
+        $info.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $(ConvertTo-EncodedCommand $command)"
         $info.WorkingDirectory = $ScriptDir
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
@@ -558,6 +557,7 @@ try {
             Process = $process
             Name    = $Name
             Fresh   = $FreshInstall
+            ErrorIsXml = $false
             OutTask = $process.StandardOutput.ReadLineAsync()
             ErrTask = $process.StandardError.ReadLineAsync()
         }
@@ -566,13 +566,18 @@ try {
     }
 
     # takes the finished lines of one stream, returns the next read task or null when the stream ended
+    # an error stream that starts with the clixml marker is dropped whole, its text is on the output stream too
     function Read-StreamTask {
-        param($Task, $Reader)
+        param($Task, $Reader, [bool]$IsErrorStream)
         while ($Task -and $Task.IsCompleted) {
             $line = $Task.Result
             # branch: the stream ended
             if ($null -eq $line) { return $null }
-            Add-LogLine $line
+            if ($IsErrorStream -and ($script:running.ErrorIsXml -or $line.StartsWith("#< CLIXML"))) {
+                $script:running.ErrorIsXml = $true
+            } else {
+                Add-LogLine $line
+            }
             $Task = $Reader.ReadLineAsync()
         }
         return $Task
@@ -604,8 +609,8 @@ try {
     $script:ui.Timer.Add_Tick({
         $run = $script:running
         if (-not $run) { return }
-        $run.OutTask = Read-StreamTask $run.OutTask $run.Process.StandardOutput
-        $run.ErrTask = Read-StreamTask $run.ErrTask $run.Process.StandardError
+        $run.OutTask = Read-StreamTask $run.OutTask $run.Process.StandardOutput $false
+        $run.ErrTask = Read-StreamTask $run.ErrTask $run.Process.StandardError $true
         # the run is over when both streams ended and the process is gone
         if (-not $run.OutTask -and -not $run.ErrTask -and $run.Process.HasExited) { Complete-Run }
     })
