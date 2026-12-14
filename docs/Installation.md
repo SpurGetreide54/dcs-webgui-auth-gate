@@ -38,8 +38,9 @@ maintainer concern, not a normal install step.
 1. Download the latest agent release
    ([GitHub Releases](https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases)),
    a `.zip` with `agent.exe`, `Install.cmd` and `install-gui.ps1` (the
-   installer window), `install.ps1`, `uninstall.ps1`, and a vendored
-   `nssm.exe`. No build step.
+   installer window), `install.ps1`, `uninstall.ps1`, a vendored
+   `nssm.exe`, and a `7zip` folder (7-Zip, which unpacks mod archives).
+   No build step.
 2. Unpack it on the physical host.
 3. Install it as a Windows service. Double-click `Install.cmd`. Windows
    asks for administrator rights, then the installer window opens. It
