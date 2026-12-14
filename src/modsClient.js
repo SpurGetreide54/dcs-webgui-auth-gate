@@ -39,6 +39,8 @@ const serverState = (instance) => call("GET", `/admin/mods/server/${enc(instance
 const enable = (instance, modId, version, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/enable`, { modId, version, requestedBy });
 const disable = (instance, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/disable`, { modId, requestedBy });
 const adopt = (instance, rel, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/adopt`, { rel, modId: modId || undefined, requestedBy });
+const applyPending = (instance, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/pending/apply`, { requestedBy });
+const cancelPending = (instance, rel, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/pending/cancel`, { rel, requestedBy });
 const deleteFromLibrary = (modId, version) => call("DELETE", `/admin/mods/library/${enc(modId)}${version ? `/${enc(version)}` : ""}`);
 
 // section: downloading a version
@@ -113,6 +115,8 @@ module.exports = {
   enable,
   disable,
   adopt,
+  applyPending,
+  cancelPending,
   deleteFromLibrary,
   openDownload,
   installStatus,

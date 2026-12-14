@@ -263,11 +263,16 @@ function register(app, { requireServerAccess }) {
     let mods = [];
     let missing = [];
     let handInstalled = [];
+    let pending = [];
     if (!problem) {
       const assigned = modsDb.getAssignedModIds(req.dcsServer.id);
       const onVersion = new Map(state.data.enabled.map((e) => [e.modId, e.version]));
+      pending = state.data.pending || [];
+      // a folder that waits for a restart is assigned but not in the library yet
+      const waitingIds = new Set(pending.map((p) => p.modId));
       const shown = new Set([...assigned, ...onVersion.keys()]);
       for (const modId of [...shown].sort()) {
+        if (waitingIds.has(modId)) continue;
         const mod = library.data.mods.find((m) => m.id === modId);
         if (!mod) missing.push(modId);
         else mods.push({ id: mod.id, name: mod.name, versions: mod.versions, on: onVersion.get(modId) || null });
@@ -286,6 +291,7 @@ function register(app, { requireServerAccess }) {
         mods,
         missing,
         handInstalled,
+        pending,
         downloads: !problem && library.data.downloadsEnabled === true,
         canRestart,
         restartNeeded,
@@ -362,9 +368,52 @@ function register(app, { requireServerAccess }) {
       return res.redirect(modsUrl(req));
     }
     const result = await modsClient.adopt(req.dcsServer.instance_name, rel, modId, req.admin.username);
-    if (result.ok) {
+    // case: the server holds the folder, it moves at the next restart
+    if (result.ok && result.data.staged) {
+      modsDb.setAssigned(req.dcsServer.id, result.data.modId, true);
+      flash.setFlash(res, { notice: `${rel} is in use by the running server. It moves into the library as ${result.data.modId} at the next restart, or press Try now when the server is stopped.` });
+    // case: the folder moved
+    } else if (result.ok) {
       modsDb.setAssigned(req.dcsServer.id, result.data.modId, true);
       flash.setFlash(res, { notice: `${rel} is in the library as ${result.data.modId} and still on for this server.` });
+    } else {
+      flash.setFlash(res, { error: result.error });
+    }
+    res.redirect(modsUrl(req));
+  }));
+
+  // runs the moves that wait for a restart, for a server that was stopped by hand
+  app.post("/s/:slug/mods/pending/apply", serverGuard, asyncHandler(async (req, res) => {
+    const result = await modsClient.applyPending(req.dcsServer.instance_name, req.admin.username);
+    // case: the agent could not run them
+    if (!result.ok) flash.setFlash(res, { error: result.error });
+    // case: some moved, some may still wait
+    else if (result.data.done.length) {
+      const left = result.data.waiting.length;
+      flash.setFlash(res, { notice: `${result.data.done.length} folder(s) moved into the library.${left ? ` ${left} still wait.` : ""}` });
+    // case: nothing moved, the server still holds the folders
+    } else if (result.data.waiting.length) {
+      flash.setFlash(res, { error: "Nothing moved. The server still holds the folders, stop it first." });
+    // case: nothing was waiting
+    } else {
+      flash.setFlash(res, { notice: "Nothing was waiting." });
+    }
+    res.redirect(modsUrl(req));
+  }));
+
+  // takes one waiting move off the list, the folder stays where it is
+  app.post("/s/:slug/mods/pending/cancel", serverGuard, form, asyncHandler(async (req, res) => {
+    const { rel } = req.body || {};
+    if (typeof rel !== "string") {
+      flash.setFlash(res, { error: "The folder is not valid." });
+      return res.redirect(modsUrl(req));
+    }
+    const result = await modsClient.cancelPending(req.dcsServer.instance_name, rel, req.admin.username);
+    if (result.ok) {
+      // the assignment made at staging goes, unless a library mod of that name exists by now
+      const library = await modsClient.listLibrary();
+      if (library.ok && !library.data.mods.some((m) => m.id === result.data.modId)) modsDb.setAssigned(req.dcsServer.id, result.data.modId, false);
+      flash.setFlash(res, { notice: `${rel} no longer waits for a restart. The folder stays as it is.` });
     } else {
       flash.setFlash(res, { error: result.error });
     }

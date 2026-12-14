@@ -4,6 +4,8 @@ const os = require("node:os");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
+const fsp = require("node:fs/promises");
+const { mock } = require("node:test");
 
 // the real agent runs in this process on a temp saved games folder, the gate talks to it
 const tag = crypto.randomBytes(6).toString("hex");
@@ -214,6 +216,99 @@ test("a folder installed by hand is moved into the library and assigned to the s
   assert.deepEqual(modsDb.getAssignedModIds(serverId("two")), ["Hand_Made"]);
   assert.equal(fs.lstatSync(linkPath("Inst_Two", "Mods", "tech", "Hand Made")).isSymbolicLink(), true);
   assert.match(out.text, /On, version 1/);
+});
+
+// makes the rename of one folder fail like windows does for a folder the server holds open
+function lockFolder(folder) {
+  const original = fsp.rename;
+  const lock = { locked: true };
+  mock.method(fsp, "rename", async (from, to) => {
+    if (lock.locked && path.resolve(from) === path.resolve(folder)) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return original(from, to);
+  });
+  lock.restore = () => fsp.rename.mock.restore();
+  return lock;
+}
+
+test("a folder the server holds is staged, waits on the page, and moves with Try now", async () => {
+  const holder = makeAdmin("staged-holder");
+  serversDb.setPermission(holder.id, serverId("two"), "mods", true);
+  const folder = linkPath("Inst_Two", "Mods", "aircraft", "BO105");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "x.lua"), "x");
+  const lock = lockFolder(folder);
+  try {
+    const out = await postForm("/s/two/mods/adopt", { rel: "Mods/aircraft/BO105", mod_id: "BO105" }, holder.cookie);
+    assert.match(out.text, /is in use by the running server/);
+    assert.match(out.text, /Waiting for the next restart/);
+    assert.match(out.text, /<td>BO105<\/td>/);
+    assert.doesNotMatch(out.text, /Assigned, but no longer in the library/, "a waiting folder is not a missing mod");
+    assert.doesNotMatch(out.text, /<h2>Installed by hand<\/h2>/, "it is no longer listed as hand-installed");
+    assert.ok(modsDb.getAssignedModIds(serverId("two")).includes("BO105"));
+    assert.equal(fs.lstatSync(folder).isSymbolicLink(), false);
+    // case: Try now while the server still holds it
+    let again = await postForm("/s/two/mods/pending/apply", {}, holder.cookie);
+    assert.match(again.text, /Nothing moved. The server still holds the folders/);
+    // case: the server is stopped, Try now moves it
+    lock.locked = false;
+    again = await postForm("/s/two/mods/pending/apply", {}, holder.cookie);
+    assert.match(again.text, /1 folder\(s\) moved into the library/);
+    assert.doesNotMatch(again.text, /Waiting for the next restart/);
+    assert.match(again.text, /On, version 1/);
+    // case: nothing waits any more
+    again = await postForm("/s/two/mods/pending/apply", {}, holder.cookie);
+    assert.match(again.text, /Nothing was waiting/);
+  } finally {
+    lock.restore();
+  }
+  assert.equal(fs.lstatSync(folder).isSymbolicLink(), true);
+});
+
+test("cancelling a waiting folder clears its assignment and leaves the folder", async () => {
+  const holder = makeAdmin("cancel-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  const folder = linkPath("Inst_One", "CoreMods", "aircraft", "BO105");
+  fs.mkdirSync(folder, { recursive: true });
+  const lock = lockFolder(folder);
+  try {
+    await postForm("/s/one/mods/adopt", { rel: "CoreMods/aircraft/BO105", mod_id: "BO105_core" }, holder.cookie);
+  } finally {
+    lock.restore();
+  }
+  assert.ok(modsDb.getAssignedModIds(serverId("one")).includes("BO105_core"));
+  const out = await postForm("/s/one/mods/pending/cancel", { rel: "CoreMods/aircraft/BO105" }, holder.cookie);
+  assert.match(out.text, /no longer waits for a restart/);
+  assert.doesNotMatch(out.text, /Waiting for the next restart/);
+  assert.equal(modsDb.getAssignedModIds(serverId("one")).includes("BO105_core"), false);
+  assert.equal(fs.existsSync(folder), true);
+  assert.match(out.text, /CoreMods\/aircraft\/BO105/, "it is listed as hand-installed again");
+  // case: a second cancel finds nothing
+  assert.match((await postForm("/s/one/mods/pending/cancel", { rel: "CoreMods/aircraft/BO105" }, holder.cookie)).text, /is not waiting for a restart/);
+  assert.match((await postForm("/s/one/mods/pending/cancel", {}, holder.cookie)).text, /not valid/);
+});
+
+test("the waiting section escapes what the agent reports and offers the restart link only to a restarter", () => {
+  const modViews = require("../src/modViews");
+  const base = { admin: { username: "a", can_manage_mod_library: 0 }, server: { slug: "one", name: "One" }, mods: [], missing: [], handInstalled: [] };
+  const pending = [{ rel: "Mods/a/<b>", modId: "x", version: "1", lastError: '<img src=x onerror="1">' }];
+  const html = modViews.serverModsPage({ ...base, pending, canRestart: false });
+  assert.match(html, /Waiting for the next restart/);
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.match(html, /&lt;img src=x/);
+  assert.doesNotMatch(html, /Open the restart page/);
+  assert.match(modViews.serverModsPage({ ...base, pending, canRestart: true }), /Open the restart page/);
+  // case: nothing waits, no section
+  assert.doesNotMatch(modViews.serverModsPage({ ...base, pending: [] }), /Waiting for the next restart/);
+});
+
+test("the pending routes need the mods permission of that server", async () => {
+  const none = makeAdmin("pending-none");
+  const other = makeAdmin("pending-other");
+  serversDb.setPermission(other.id, serverId("two"), "mods", true);
+  for (const url of ["/s/one/mods/pending/apply", "/s/one/mods/pending/cancel"]) {
+    assert.equal((await postForm(url, { rel: "Mods/a/b" }, none.cookie)).res.status, 403, url);
+    assert.equal((await postForm(url, { rel: "Mods/a/b" }, other.cookie)).res.status, 403, url);
+  }
 });
 
 test("a bad id or path in a form is refused before the agent is asked", async () => {

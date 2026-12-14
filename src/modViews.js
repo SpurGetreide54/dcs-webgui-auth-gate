@@ -86,7 +86,7 @@ ${body}`,
 
 // the mods of one server: assigned ones with their switch, and folders put there by hand
 // mods are the assigned library mods with .on set to the running version or null
-function serverModsPage({ admin, server, mods, missing, handInstalled, downloads = false, canRestart = false, restartNeeded = false, serverState = null, problem, error, notice }) {
+function serverModsPage({ admin, server, mods, missing, handInstalled, pending = [], downloads = false, canRestart = false, restartNeeded = false, serverState = null, problem, error, notice }) {
   const libraryLink = admin.can_manage_mod_library ? ' <a href="/admin/mods">Open the mod library</a> to assign mods to servers.' : "";
   const slug = encodeURIComponent(server.slug);
 
@@ -151,6 +151,21 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, downloads
     )
     .join("");
 
+  // the folders that wait for a restart, each with its own cancel
+  const pendingRows = pending
+    .map(
+      (p) => `<tr>
+        <td>${escapeHtml(p.rel)}</td>
+        <td>${escapeHtml(p.modId)}</td>
+        <td>${p.lastError ? `Waiting. Last try: ${escapeHtml(p.lastError)}` : "Waiting for the next restart"}</td>
+        <td><form method="post" action="/s/${slug}/mods/pending/cancel" class="inline-form">
+          <input type="hidden" name="rel" value="${escapeHtml(p.rel)}">
+          <button type="submit">Cancel</button>
+        </form></td>
+      </tr>`
+    )
+    .join("");
+
   const body = problem
     ? problemBox(problem)
     : `<table>
@@ -160,8 +175,15 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, downloads
 ${
   handInstalled.length
     ? `<h2>Installed by hand</h2>
-<p class="hint">These folders were put on the server directly. Moving one into the library keeps it working and lets you switch it off and on.</p>
+<p class="hint">These folders were put on the server directly. Moving one into the library keeps it working and lets you switch it off and on. A folder that the running server has open cannot move at once, it waits for the next restart.</p>
 <table><thead><tr><th>Folder</th><th></th></tr></thead><tbody>${handRows}</tbody></table>`
+    : ""
+}${
+  pending.length
+    ? `<h2>Waiting for the next restart</h2>
+<p class="hint">The running server has these folders open, so Windows will not move them now. They move into the library under the name shown once the server has stopped, a restart from this site does that.${canRestart ? ` <a href="/s/${slug}/restart">Open the restart page.</a>` : ""} If you stopped the server by hand, press Try now.</p>
+<table><thead><tr><th>Folder</th><th>Library name</th><th>State</th><th></th></tr></thead><tbody>${pendingRows}</tbody></table>
+<form method="post" action="/s/${slug}/mods/pending/apply" class="inline-form"><button type="submit">Try now</button></form>`
     : ""
 }`;
 
