@@ -75,6 +75,31 @@ minutes, a large mod can take several minutes to load before that. A
 server started without `-w <instance name>` is shown as red "Not
 running", because it cannot be told apart from other servers.
 
+## A restart stopped the server and it did not come back
+
+The agent only stops the server process. A scheduled task on the DCS
+host, one per instance, starts it again. A missing or broken task looks
+like a restart that did nothing, or like a server that stays down.<br>
+Read the agent log. The lines start with `restart <instance>:` and tell
+what the agent did, the process it stopped and the result.<br>Then open
+the Task Scheduler on the DCS host. The task of that instance has to
+start `DCS_server.exe` with `-w <instance name>` and has to run when the
+process is gone. Run it by hand once to prove it works.
+
+## A server refuses every mission start with "game already started"
+
+`dcs.log` of the instance shows `server_start failed: game already
+started` after each attempt, and no mission loads, also not after a
+restart from the restart page.<br>The server stopped its simulation
+without loading a next mission. The log shows a `Dispatcher: Stop` with
+no `loadMission` after it. DCS still holds the network session, so it
+refuses every start. The mission list and the settings are not the
+cause.<br>End the `DCS_server.exe` process of that instance, so the
+scheduled task starts a new one. If the old process stays, the task did
+not start a replacement, see the entry above.<br>The times in `dcs.log`
+can be UTC, not local time. Compare the first log line with the creation
+time of the process to know the offset.
+
 ## Login keeps looping back to the login page
 
 `COOKIE_SECURE=true` needs real HTTPS in front of the auth-gate.<br>Without it, the browser never sends the session cookie back.<br>Put a
