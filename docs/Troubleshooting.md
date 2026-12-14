@@ -75,6 +75,16 @@ minutes, a large mod can take several minutes to load before that. A
 server started without `-w <instance name>` is shown as red "Not
 running", because it cannot be told apart from other servers.
 
+## A mods or restart page says the agent cannot do it
+
+The page names the cause. Fix it on the DCS host:
+
+| Message or sign | Cause and fix |
+|---|---|
+| "The mission agent is too old for mods", "for mod downloads" or "for restarts" | The agent runs a build from before 1.7.0-alpha. Click **Update now** on `/admin/update`, which updates the agent too. |
+| "7-Zip is not installed next to the agent. Run the installer again." | A self-update replaces `agent.exe` only. Open `Install.cmd` from the agent zip of the running version and click **Apply changes**. See [Upgrading](Upgrading-1.6.0-alpha-to-1.7.0-alpha.md#2-run-the-installer-again-on-the-dcs-host). |
+| No **Download** buttons for a mod | The host owner turned mod downloads off. Tick **Allow mod downloads through the auth gate** in the installer window, or run `install.ps1` with `-DisableModDownloads:$false`. |
+
 ## A restart stopped the server and it did not come back
 
 The agent only stops the server process. A scheduled task on the DCS
