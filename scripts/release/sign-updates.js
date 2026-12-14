@@ -12,7 +12,7 @@
 //     --key local-only/keys/key-rotation-primary.pem \
 //     [--needs-service-update] \
 //     [--tag 1.4.3-alpha] \
-//     [--allow-legacy-key]
+//     [--out <path>] [--root <dir>]
 //
 // the private key never leaves this machine, local-only/ is gitignored
 // only its public half ships with the app, read from keyRotationConstants.js
@@ -26,7 +26,7 @@ const { resolveTrustRootPem } = require("./trustRoot");
 
 // turn the cli's --flags into a plain args object, with required-field checks
 function parseArgs(argv) {
-  const args = { needsServiceUpdate: false, allowLegacyKey: false };
+  const args = { needsServiceUpdate: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     switch (flag) {
@@ -51,11 +51,11 @@ function parseArgs(argv) {
       case "--key":
         args.keyPath = argv[++i];
         break;
-      case "--allow-legacy-key":
-        args.allowLegacyKey = true;
-        break;
       case "--out":
         args.outPath = argv[++i];
+        break;
+      case "--root":
+        args.root = argv[++i];
         break;
       default:
         throw new Error(`Unknown argument: ${flag}`);
@@ -86,15 +86,11 @@ function main() {
 
   const privateKey = crypto.createPrivateKey(fs.readFileSync(args.keyPath, "utf8"));
 
-  // refuse a stale or wrong key by default, failing loudly instead of
-  // signing with a key no install trusts; --allow-legacy-key exists
-  // only for the one release that must still carry the retired key
-  if (!args.allowLegacyKey) {
-    const keyPublicPem = crypto.createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
-    const trustRootPem = resolveTrustRootPem();
-    if (keyPublicPem !== trustRootPem) {
-      throw new Error(`${args.keyPath}'s public half does not match the current trust root. Pass --allow-legacy-key only for the one release that must still be signed with a retired key.`);
-    }
+  // refuse a stale or wrong key, failing loudly instead of signing
+  // with a key no install trusts, there is no way around this check
+  const keyPublicPem = crypto.createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
+  if (keyPublicPem !== resolveTrustRootPem(args.root)) {
+    throw new Error(`${args.keyPath}'s public half does not match the current trust root.`);
   }
 
   // fixed key order matters here, see
@@ -112,7 +108,7 @@ function main() {
   const signature = crypto.sign(null, Buffer.from(JSON.stringify(signed)), privateKey).toString("hex");
   const manifest = { ...signed, signature };
 
-  const outPath = args.outPath || path.join(__dirname, "..", "..", "local-only", "release", "signed_updates.json");
+  const outPath = args.outPath || path.join(args.root || path.join(__dirname, "..", ".."), "local-only", "release", "signed_updates.json");
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2));
 

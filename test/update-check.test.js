@@ -13,6 +13,14 @@ function freshKeypair() {
   return crypto.generateKeyPairSync("ed25519");
 }
 
+// names a public key as the primary of a scratch root, so the signing scripts' trust-root check accepts its private half
+function trustKeyInRoot(rootDir, publicKey) {
+  const keysDir = path.join(rootDir, "local-only", "keys");
+  fs.mkdirSync(keysDir, { recursive: true });
+  const record = { rotated_slot: "primary", new_public_key_pem: publicKey.export({ type: "spki", format: "pem" }).toString() };
+  fs.writeFileSync(path.join(keysDir, "key-rotation-history.json"), JSON.stringify([record]));
+}
+
 function signManifest(privateKey, signed) {
   const signature = crypto.sign(null, Buffer.from(JSON.stringify(signed)), privateKey).toString("hex");
   return { ...signed, signature };
@@ -207,6 +215,7 @@ test("sign-updates.js produces a manifest the real verifyManifest() accepts, end
     const { publicKey, privateKey } = freshKeypair();
     const keyPath = path.join(scratchDir, "key.pem");
     fs.writeFileSync(keyPath, privateKey.export({ type: "pkcs8", format: "pem" }));
+    trustKeyInRoot(scratchDir, publicKey);
 
     const authGatePath = path.join(scratchDir, "auth-gate-1.2.3.tar.gz");
     const agentPath = path.join(scratchDir, "agent-1.2.3.exe");
@@ -229,7 +238,8 @@ test("sign-updates.js produces a manifest the real verifyManifest() accepts, end
         agentPath,
         "--key",
         keyPath,
-        "--allow-legacy-key",
+        "--root",
+        scratchDir,
         "--out",
         manifestPath,
       ],
@@ -250,10 +260,10 @@ test("sign-updates.js produces a manifest the real verifyManifest() accepts, end
   }
 });
 
-test("sign-updates.js refuses to sign with a key that doesn't match the current trust root, unless --allow-legacy-key is passed", () => {
+test("sign-updates.js refuses to sign with a key that doesn't match the current trust root, and has no flag to skip the check", () => {
   const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "sign-updates-test-"));
   try {
-    const { privateKey } = freshKeypair();
+    const { publicKey, privateKey } = freshKeypair();
     const keyPath = path.join(scratchDir, "key.pem");
     fs.writeFileSync(keyPath, privateKey.export({ type: "pkcs8", format: "pem" }));
 
@@ -286,15 +296,18 @@ test("sign-updates.js refuses to sign with a key that doesn't match the current 
       );
 
     assert.throws(() => runSign(), /does not match the current trust root/);
-    // --allow-legacy-key is the one documented bypass
-    assert.doesNotThrow(() => runSign(["--allow-legacy-key"]));
+    // the retired bypass flag is rejected like any unknown argument
+    assert.throws(() => runSign(["--allow-legacy-key"]), /Unknown argument: --allow-legacy-key/);
+    // a root whose key history names the key as its primary is the only way in
+    trustKeyInRoot(scratchDir, publicKey);
+    assert.doesNotThrow(() => runSign(["--root", scratchDir]));
   } finally {
     fs.rmSync(scratchDir, { recursive: true, force: true });
   }
 });
 
 test(
-  "sign-updates.js signs without --allow-legacy-key using the real, current primary key, which must match the trust root it resolves to",
+  "sign-updates.js signs using the real, current primary key, which must match the trust root it resolves to",
   { skip: !fs.existsSync(REAL_PRIVATE_KEY_PATH) ? "local-only/keys/key-rotation-primary.pem not present on this machine" : false },
   () => {
     const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "sign-updates-test-"));
