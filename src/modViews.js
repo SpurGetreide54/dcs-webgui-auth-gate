@@ -29,14 +29,14 @@ function folderRows(modUrl, v) {
   const off = v.enabledOn.length === 0;
   const items = v.folders
     .map(
-      (folder) => `<form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/folder" class="inline-form">
+      (folder) => `<div class="folder-row"><form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/folder" class="inline-form">
         <input type="hidden" name="from" value="${escapeHtml(folder)}">
         <input type="text" name="to" value="${escapeHtml(folder)}" maxlength="200" aria-label="New place of ${escapeHtml(folder)}">
         <button type="submit" ${off ? "" : 'disabled title="Switch it off on every server first"'}>Move folder</button>
-      </form>`
+      </form></div>`
     )
     .join("");
-  return `<tr><td colspan="3"><span class="hint">Where version ${escapeHtml(v.id)} puts its folders on a server:</span> ${items}</td></tr>`;
+  return `<tr><td colspan="3"><div class="hint">Where version ${escapeHtml(v.id)} puts its folders on a server:</div>${items}</td></tr>`;
 }
 
 // the form that folds a version of this mod into a version of another, empty when there is no other mod

@@ -287,6 +287,8 @@ ul.server-list li.server-row {
 .mod-card form:not(.inline-form) { padding: 0; background: none; border: none; max-width: none; }
 .mod-card form > button { align-self: flex-start; padding: 0.4rem 1rem; }
 .mod-card td button { padding: 0.3rem 0.9rem; }
+/* each folder of a version has its own line under the hint */
+.folder-row { margin-top: 0.4rem; }
 /* a button inside a small form is centred beside its field, not pinned to the top */
 .mod-card .inline-form > button { align-self: center; }
 .mod-card td { padding-top: 0.4rem; padding-bottom: 0.4rem; }
