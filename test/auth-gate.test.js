@@ -70,6 +70,7 @@ function lastAgentCall(method, pathPrefix) {
 }
 let sqlitePath;
 let authGateLogPath;
+let webguiStaticDir;
 const AGENT_TOKEN = "test-agent-token";
 
 // controls dummyAgent's get /logs response, set per test
@@ -185,6 +186,17 @@ test.before(async () => {
   // active_slot_path_mismatch issue never surfaces as a false "active issue"
   process.env.ACTIVE_SLOT_PATH = path.join(os.tmpdir(), `auth-gate-test-active-slot-${crypto.randomBytes(6).toString("hex")}`);
 
+  // a stand-in webgui bundle, the real one is gitignored and absent from a clone
+  // it needs only the app div and the app.js tag the bootstrap injection looks for
+  webguiStaticDir = fs.mkdtempSync(path.join(os.tmpdir(), "auth-gate-test-webgui-static-"));
+  fs.mkdirSync(path.join(webguiStaticDir, "js"));
+  fs.writeFileSync(path.join(webguiStaticDir, "js", "app.js"), "");
+  fs.writeFileSync(
+    path.join(webguiStaticDir, "index.html"),
+    '<!DOCTYPE html><html><head></head><body><div id="app"></div><script src="js/app.js"></script></body></html>'
+  );
+  process.env.WEBGUI_STATIC_PATH = webguiStaticDir;
+
   app = require("../src/server");
   db = require("../src/db");
   updateCheck = require("../src/updateCheck");
@@ -202,6 +214,7 @@ test.after(async () => {
   cleanupSqlite(sqlitePath);
   for (const suffix of ["", ".1"]) fs.rmSync(authGateLogPath + suffix, { force: true });
   fs.rmSync(process.env.ACTIVE_SLOT_PATH, { force: true });
+  fs.rmSync(webguiStaticDir, { recursive: true, force: true });
 });
 
 test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, logout", async (t) => {
@@ -677,11 +690,11 @@ test("full flow: setup, login, dashboard filtering, accounts, proxy, missions, l
     const followedRes = await fetch(`${base}/s/training`, { headers: { Cookie: siteAdminCookie } });
     assert.match(await followedRes.text(), /<div id="app">/, "following the redirect must still land on a working page");
 
-    // the real webgui's own static bundle is served under /s/<slug>/
+    // the webgui's static bundle is served under /s/<slug>/
     const webguiRes = await fetch(`${base}/s/training/`, { headers: { Cookie: siteAdminCookie } });
     assert.equal(webguiRes.status, 200);
     const webguiHtml = await webguiRes.text();
-    assert.match(webguiHtml, /<div id="app">/, "must serve the real webgui's index.html, not a proxied response");
+    assert.match(webguiHtml, /<div id="app">/, "must serve the bundle's own index.html, not a proxied response");
 
     // the control-port token bootstrap must be injected with a fresh
     // token each load, nothing else lets the spa's fetch() reach the proxy
