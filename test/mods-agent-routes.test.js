@@ -215,3 +215,17 @@ test("the merge route needs the token and answers with the right status for each
   assert.equal(fs.existsSync(path.join(root, "_mod-library", "mrg_b")), false);
   assert.equal((await merge()).status, 404, "a second merge finds no source");
 });
+
+test("the folder route needs the token, moves a folder and answers 400, 404 and 409 for its refusals", async () => {
+  assert.equal((await fetch(`${base}/admin/mods/library/fold_a/1/folder`, { method: "POST" })).status, 401);
+  addVersion("fold_a", "1", { "Mods/tech/FoldA/a.lua": "a", "Mods/aircraft/Taken/t.lua": "t" });
+  const move = (extra = {}) => call("POST", "/admin/mods/library/fold_a/1/folder", { from: "Mods/tech/FoldA", to: "CoreMods/aircraft/FoldA", requestedBy: "tester", ...extra });
+  assert.equal((await move({ to: "Config/x/y" })).status, 400);
+  assert.equal((await move({ from: "Mods/tech/Nope" })).status, 404);
+  assert.equal((await move({ to: "Mods/aircraft/Taken" })).status, 409);
+  const res = await move();
+  assert.equal(res.status, 200);
+  assert.equal(fs.existsSync(path.join(root, "_mod-library", "fold_a", "versions", "1", "CoreMods", "aircraft", "FoldA", "a.lua")), true);
+  const library = await (await call("GET", "/admin/mods/library")).json();
+  assert.deepEqual(library.mods.find((m) => m.id === "fold_a").versions[0].folders, ["Mods/aircraft/Taken", "CoreMods/aircraft/FoldA"]);
+});

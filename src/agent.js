@@ -603,6 +603,14 @@ app.post("/admin/mods/library/:modId/rename", checkToken, express.json(), asyncH
   sendModResult(res, result);
 }));
 
+// moves a mod's own folder to another place inside one version
+app.post("/admin/mods/library/:modId/:version/folder", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const { from, to } = req.body || {};
+  const result = await req.app.locals.modEngine.moveFolder({ modId: req.params.modId, version: req.params.version, from, to });
+  if (result.ok) console.log(`mods: ${req.params.modId} version ${req.params.version} folder ${from} moved to ${to}, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendModResult(res, result);
+}));
+
 // folds one version of a library mod into a version of another
 app.post("/admin/mods/library/:modId/merge", checkToken, express.json(), asyncHandler(async (req, res) => {
   const { version, targetId, targetVersion } = req.body || {};
