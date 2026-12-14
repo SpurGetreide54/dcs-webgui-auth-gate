@@ -144,7 +144,7 @@ test("a link needing a password is asked for once and works with it", async () =
   });
   job.start({ link: `${srv.origin}/Locked.zip` });
   await job.idle();
-  assert.deepEqual([job.status().state, job.status().needs], ["needs", "password"]);
+  assert.deepEqual([job.status().state, job.status().needs, job.status().linkKind], ["needs", "password", "plain"]);
   job.start({ link: `${srv.origin}/Locked.zip`, user: "u", password: "p" });
   await job.idle();
   await manager.idle();

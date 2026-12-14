@@ -244,6 +244,21 @@ test("an unstructured aircraft mod is guessed as aircraft with the reason, a pla
   await postForm("/admin/mods/install/cancel", {}, lib.cookie);
 });
 
+test("the password prompt asks for a user name only for a plain link, never for a Nextcloud share", () => {
+  const modViews = require("../src/modViews");
+  const page = (linkKind) =>
+    modViews.installPage({
+      admin: { username: "a", can_manage_mod_library: 1 },
+      install: { state: "waiting", parts: [] },
+      link: { state: "needs", needs: "password", linkKind, link: "https://x.example/a" },
+      library: null,
+      suggested: "",
+    });
+  assert.doesNotMatch(page("share"), /name="user"/);
+  assert.match(page("share"), /name="password"/);
+  assert.match(page("plain"), /name="user"/);
+});
+
 test("a piece that is out of order is answered with the agent's size", async () => {
   const lib = makeAdmin("inst-lib3", { library: true });
   await postForm("/admin/mods/install/start", {}, lib.cookie);

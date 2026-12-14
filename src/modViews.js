@@ -295,8 +295,10 @@ function linkForm(link) {
         .map((c, i) => `<label><input type="radio" name="file" value="${escapeHtml(c)}" ${i === 0 ? "checked" : ""}> ${escapeHtml(c)}</label>`)
         .join("")}</fieldset>`
     : "";
+  // a Nextcloud share has no user name, only a plain link with basic auth asks for one
+  const userBox = wantsPassword && link.linkKind === "share" ? "" : '<label>User name <input type="text" name="user" autocomplete="off"></label>';
   const passwordBox = wantsPassword
-    ? `<p>The link needs a password.</p><label>User name (leave empty for a Nextcloud share) <input type="text" name="user" autocomplete="off"></label>
+    ? `<p>The link needs a password.</p>${userBox}
        <label>Password <input type="password" name="password" autocomplete="off"></label>`
     : "";
   return `<form method="post" action="/admin/mods/install/link" class="install-form">

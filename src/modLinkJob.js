@@ -84,7 +84,7 @@ function createLinkJob({ installManager, maxBytes, options = {}, pollMs = DEFAUL
       options: opts(),
     });
     // case: the link needs a password or a choice, the page asks and sends the link again
-    if (!answer.ok && answer.needs) return set({ state: "needs", needs: answer.needs, choices: answer.choices || [] });
+    if (!answer.ok && answer.needs) return set({ state: "needs", needs: answer.needs, choices: answer.choices || [], linkKind: args.parsed.kind });
     if (!answer.ok) return set({ state: "failed", error: answer.error });
     const added = installManager.addPart(answer.fileName);
     if (added.ok) return set({ state: "done", fileName: answer.fileName, size: answer.size });
