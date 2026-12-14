@@ -38,6 +38,9 @@ mkdir -p "$BUILD_DIR"
 cp "$AGENT_EXE" "$BUILD_DIR/agent.exe"
 cp "$ROOT_DIR/scripts/windows/install.ps1" "$BUILD_DIR/"
 cp "$ROOT_DIR/scripts/windows/uninstall.ps1" "$BUILD_DIR/"
+# the installer window and the launcher that starts it, the standalone install ps1 below stays command line only
+cp "$ROOT_DIR/scripts/windows/install-gui.ps1" "$BUILD_DIR/"
+cp "$ROOT_DIR/scripts/windows/Install.cmd" "$BUILD_DIR/"
 cp "$ROOT_DIR/scripts/windows/nssm.exe" "$BUILD_DIR/"
 # 7-Zip for unpacking mod archives, install.ps1 checks it against pinned hashes
 cp -R "$ROOT_DIR/scripts/windows/7zip" "$BUILD_DIR/7zip"
