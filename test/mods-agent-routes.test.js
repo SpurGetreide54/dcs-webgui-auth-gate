@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const os = require("node:os");
 const path = require("node:path");
 const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const { mock } = require("node:test");
 
 const TOKEN = "mods-routes-token";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "mods-routes-"));
@@ -43,6 +45,8 @@ test("every mod route needs the bearer token", async () => {
     ["POST", "/admin/mods/server/Srv/enable"],
     ["POST", "/admin/mods/server/Srv/disable"],
     ["POST", "/admin/mods/server/Srv/adopt"],
+    ["POST", "/admin/mods/server/Srv/pending/apply"],
+    ["POST", "/admin/mods/server/Srv/pending/cancel"],
   ]) {
     const res = await fetch(`${base}${url}`, { method });
     assert.equal(res.status, 401, `${method} ${url}`);
@@ -103,4 +107,69 @@ test("adopt moves a hand-installed folder into the library", async () => {
   state = await (await call("GET", "/admin/mods/server/Srv")).json();
   assert.deepEqual(state.handInstalled, []);
   assert.equal((await call("POST", "/admin/mods/server/Srv/adopt", { rel: "Config/x/y" })).status, 400);
+});
+
+test("a folder the server holds is staged, applied later, and cancelled through the routes", async () => {
+  const folder = path.join(root, "Srv", "Mods", "aircraft", "BO105");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "x.lua"), "x");
+  const original = fsp.rename;
+  let locked = true;
+  mock.method(fsp, "rename", async (from, to) => {
+    if (locked && path.resolve(from) === path.resolve(folder)) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return original(from, to);
+  });
+  try {
+    // case: the server holds the folder, the answer says staged and the folder stays
+    let res = await call("POST", "/admin/mods/server/Srv/adopt", { rel: "Mods/aircraft/BO105" });
+    assert.equal(res.status, 200);
+    const staged = await res.json();
+    assert.deepEqual([staged.staged, staged.modId], [true, "BO105"]);
+    assert.equal(fs.lstatSync(folder).isSymbolicLink(), false);
+    let state = await (await call("GET", "/admin/mods/server/Srv")).json();
+    assert.deepEqual(state.pending.map((p) => p.rel), ["Mods/aircraft/BO105"]);
+    assert.deepEqual(state.handInstalled, []);
+    // case: still held, applying keeps it waiting with the reason
+    res = await call("POST", "/admin/mods/server/Srv/pending/apply", { requestedBy: "tester" });
+    assert.equal(res.status, 200);
+    const still = await res.json();
+    assert.deepEqual([still.done.length, still.waiting.length], [0, 1]);
+    assert.match(still.waiting[0].lastError, /in use/);
+    // case: the after-stop work of a restart is the same apply, it reports the counts
+    assert.deepEqual(await app.locals.afterServerStop("Srv"), { done: 0, waiting: 1 });
+    assert.deepEqual(await app.locals.afterServerStop("../x"), { done: 0, waiting: 0 });
+    // case: nothing waits for an unknown folder
+    assert.equal((await call("POST", "/admin/mods/server/Srv/pending/cancel", { rel: "Mods/aircraft/Other" })).status, 404);
+    // case: the server is down, the move runs
+    locked = false;
+    assert.deepEqual(await app.locals.afterServerStop("Srv"), { done: 1, waiting: 0 });
+  } finally {
+    fsp.rename.mock.restore();
+  }
+  assert.equal(fs.lstatSync(folder).isSymbolicLink(), true);
+  const state = await (await call("GET", "/admin/mods/server/Srv")).json();
+  assert.deepEqual(state.pending, []);
+  // case: a cancel after the move finds nothing
+  assert.equal((await call("POST", "/admin/mods/server/Srv/pending/cancel", { rel: "Mods/aircraft/BO105" })).status, 404);
+});
+
+test("a staged folder can be cancelled and the pending routes refuse an unknown server", async () => {
+  const folder = path.join(root, "Srv", "CoreMods", "aircraft", "BO105");
+  fs.mkdirSync(folder, { recursive: true });
+  const original = fsp.rename;
+  mock.method(fsp, "rename", async (from, to) => {
+    if (path.resolve(from) === path.resolve(folder)) throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+    return original(from, to);
+  });
+  try {
+    assert.equal((await (await call("POST", "/admin/mods/server/Srv/adopt", { rel: "CoreMods/aircraft/BO105", modId: "BO105_core" })).json()).staged, true);
+  } finally {
+    fsp.rename.mock.restore();
+  }
+  const res = await call("POST", "/admin/mods/server/Srv/pending/cancel", { rel: "CoreMods/aircraft/BO105" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).modId, "BO105_core");
+  assert.equal(fs.existsSync(folder), true, "the folder is untouched");
+  assert.equal((await call("POST", "/admin/mods/server/Nope/pending/apply")).status, 404);
+  assert.equal((await call("POST", "/admin/mods/server/Nope/pending/cancel", { rel: "a" })).status, 404);
 });

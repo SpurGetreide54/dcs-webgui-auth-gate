@@ -540,6 +540,7 @@ const MOD_ERROR_STATUS = {
   "no-version": 404,
   "not-found": 404,
   "no-instance": 404,
+  "not-staged": 404,
   failed: 500,
 };
 
@@ -613,7 +614,26 @@ app.post("/admin/mods/server/:instanceName/disable", checkToken, requireInstance
 app.post("/admin/mods/server/:instanceName/adopt", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
   const { rel, modId, version } = req.body || {};
   const result = await req.app.locals.modEngine.adopt({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, rel, modId, version });
-  if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} moved into the library as ${result.modId}, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  const asked = cleanRequestedBy(req.body?.requestedBy);
+  // case: the server holds the folder, it waits for a restart
+  if (result.ok && result.staged) console.log(`mods: ${req.params.instanceName} ${rel} waits for a restart to move into the library as ${result.modId}, asked by ${asked}`);
+  // case: the folder moved
+  else if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} moved into the library as ${result.modId}, asked by ${asked}`);
+  sendModResult(res, result);
+}));
+
+// runs the moves that wait for a restart, for a server that was stopped by hand
+app.post("/admin/mods/server/:instanceName/pending/apply", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
+  const result = await req.app.locals.modEngine.applyPending({ instanceName: req.params.instanceName, instanceDir: req.instanceDir });
+  if (result.ok && result.done.length) console.log(`mods: ${req.params.instanceName} moved ${result.done.length} staged folder(s) into the library, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  sendModResult(res, result);
+}));
+
+// takes one waiting move off the list
+app.post("/admin/mods/server/:instanceName/pending/cancel", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
+  const { rel } = req.body || {};
+  const result = await req.app.locals.modEngine.cancelPending({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, rel });
+  if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} no longer waits for a restart, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
   sendModResult(res, result);
 }));
 
@@ -756,8 +776,23 @@ app.post("/admin/mods/install/link/cancel", checkToken, express.json(), asyncHan
 
 // section: restart one dcs server after a countdown
 
+// moves in the folders that wait for a restart, run right after a restart stopped the server
+// see docs/Why.md#why-does-moving-a-folder-into-the-library-wait-for-a-restart
+app.locals.afterServerStop = async (instanceName) => {
+  const instanceDir = resolveInstanceDir(instanceName);
+  // case: not a server folder, nothing to move
+  if (instanceDir === null) return { done: 0, waiting: 0 };
+  const engine = app.locals.modEngine;
+  const result = await engine.applyPending({ instanceName, instanceDir });
+  // case: moves ran, tell how many moved and how many still wait
+  if (result.ok) return { done: result.done.length, waiting: result.waiting.length };
+  // case: another mod change runs just now, count what waits so it is tried again
+  const state = await engine.serverState({ instanceName, instanceDir });
+  return { done: 0, waiting: state.ok ? state.pending.length : 0 };
+};
+
 // one manager for the whole agent, tests swap it through app.locals
-app.locals.restartManager = restart.createRestartManager();
+app.locals.restartManager = restart.createRestartManager({ afterStop: (instanceName) => app.locals.afterServerStop(instanceName) });
 
 // the name shown in the agent log for who asked, never trusted for anything else
 function cleanRequestedBy(value) {
@@ -1109,6 +1144,18 @@ if (require.main === module) {
     .recover()
     .then((undone) => undone.length && console.warn(`mods: undid ${undone.length} unfinished switch(es): ${undone.join(", ")}`))
     .catch((err) => console.error(`mods: recovery failed: ${err.message}`));
+  // folders that waited for a restart move in when the server is down, a held one keeps waiting
+  app.locals.modEngine
+    .pendingInstances()
+    .then(async (names) => {
+      for (const instanceName of names) {
+        const instanceDir = resolveInstanceDir(instanceName);
+        if (instanceDir === null) continue;
+        const result = await app.locals.modEngine.applyPending({ instanceName, instanceDir });
+        if (result.ok && result.done.length) console.log(`mods: ${instanceName} moved ${result.done.length} staged folder(s) into the library at start`);
+      }
+    })
+    .catch((err) => console.error(`mods: staged moves at start failed: ${err.message}`));
   listenWithRetry({ server: http.createServer(app), port: PORT, address: bindAddress }).then(() => {
     console.log(`mission-agent listening on ${bindAddress || "0.0.0.0"}:${PORT}`);
   });
