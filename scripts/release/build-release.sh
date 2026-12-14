@@ -10,8 +10,7 @@
 #     --key local-only/keys/key-rotation-primary.pem \
 #     [--needs-service-update] \
 #     [--tag 1.5.1-alpha] \
-#     [--audit-level <level>] \
-#     [--allow-legacy-key]
+#     [--audit-level <level>]
 #
 # Bump package.json's and VERSION's version by hand first, see
 # local-only/versioning.md. This script only reads them, never writes
@@ -25,7 +24,6 @@ AUDIT_LEVEL=""
 VERSION_FLAG=""
 CHANGELOG_URL=""
 KEY_PATH=""
-ALLOW_LEGACY_KEY=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,10 +51,6 @@ while [ $# -gt 0 ]; do
       KEY_PATH="$2"
       shift 2
       ;;
-    --allow-legacy-key)
-      ALLOW_LEGACY_KEY="--allow-legacy-key"
-      shift
-      ;;
     *)
       echo "Unknown argument: $1" >&2
       exit 1
@@ -65,7 +59,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$VERSION_FLAG" ] || [ -z "$CHANGELOG_URL" ] || [ -z "$KEY_PATH" ]; then
-  echo "Usage: sh scripts/release/build-release.sh --version <v> --changelog-url <url> --key <path> [--needs-service-update] [--tag <tag>] [--audit-level <level>] [--allow-legacy-key]" >&2
+  echo "Usage: sh scripts/release/build-release.sh --version <v> --changelog-url <url> --key <path> [--needs-service-update] [--tag <tag>] [--audit-level <level>]" >&2
   exit 1
 fi
 
@@ -116,9 +110,6 @@ if [ -n "$TAG" ]; then
 fi
 if [ -n "$NEEDS_SERVICE_UPDATE" ]; then
   set -- "$@" --needs-service-update
-fi
-if [ -n "$ALLOW_LEGACY_KEY" ]; then
-  set -- "$@" --allow-legacy-key
 fi
 node "$ROOT_DIR/scripts/release/sign-updates.js" "$@"
 
