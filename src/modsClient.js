@@ -44,6 +44,8 @@ const cancelPending = (instance, rel, requestedBy) => call("POST", `/admin/mods/
 const renameMod = (modId, name, requestedBy) => call("POST", `/admin/mods/library/${enc(modId)}/rename`, { name, requestedBy });
 const mergeMods = (sourceId, version, targetId, targetVersion, requestedBy) =>
   call("POST", `/admin/mods/library/${enc(sourceId)}/merge`, { version, targetId, targetVersion, requestedBy });
+const moveFolder = (modId, version, from, to, requestedBy) =>
+  call("POST", `/admin/mods/library/${enc(modId)}/${enc(version)}/folder`, { from, to, requestedBy });
 const deleteFromLibrary = (modId, version) => call("DELETE", `/admin/mods/library/${enc(modId)}${version ? `/${enc(version)}` : ""}`);
 
 // section: downloading a version
@@ -122,6 +124,7 @@ module.exports = {
   cancelPending,
   renameMod,
   mergeMods,
+  moveFolder,
   deleteFromLibrary,
   openDownload,
   installStatus,

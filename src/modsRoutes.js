@@ -203,6 +203,25 @@ function register(app, { requireServerAccess }) {
     res.redirect("/admin/mods");
   }));
 
+  // moves a mod's own folder to another place inside one version
+  app.post("/admin/mods/:modId/versions/:version/folder", libraryGuard, form, asyncHandler(async (req, res) => {
+    const { modId, version } = req.params;
+    if (!isId(modId) || !isId(version)) return res.status(400).send("Invalid id.");
+    const { from, to } = req.body || {};
+    if (typeof from !== "string" || typeof to !== "string") {
+      flash.setFlash(res, { error: "The folder and its new place are needed." });
+      return res.redirect("/admin/mods");
+    }
+    const result = await modsClient.moveFolder(modId, version, from, to.trim(), req.admin.username);
+    if (result.ok) {
+      console.log(`mods: ${req.admin.username} moved ${modId} version ${version} folder ${from} to ${to.trim()}`);
+      flash.setFlash(res, { notice: `${from} is at ${to.trim()} now in ${modId} version ${version}.` });
+    } else {
+      flash.setFlash(res, { error: result.error });
+    }
+    res.redirect("/admin/mods");
+  }));
+
   // folds one version of a mod into a version of another, the server assignments follow
   // see docs/Why.md#why-does-a-merge-need-the-server-stopped
   app.post("/admin/mods/:modId/merge", libraryGuard, form, asyncHandler(async (req, res) => {

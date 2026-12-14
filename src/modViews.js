@@ -23,6 +23,22 @@ function flashLines({ error, notice }) {
 
 // section: the library page
 
+// the rows under a version that let a folder move to another place, none when the version has no folder
+function folderRows(modUrl, v) {
+  if (!v.folders || v.folders.length === 0) return "";
+  const off = v.enabledOn.length === 0;
+  const items = v.folders
+    .map(
+      (folder) => `<form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/folder" class="inline-form">
+        <input type="hidden" name="from" value="${escapeHtml(folder)}">
+        <input type="text" name="to" value="${escapeHtml(folder)}" maxlength="200" aria-label="New place of ${escapeHtml(folder)}">
+        <button type="submit" ${off ? "" : 'disabled title="Switch it off on every server first"'}>Move folder</button>
+      </form>`
+    )
+    .join("");
+  return `<tr><td colspan="3"><span class="hint">Where version ${escapeHtml(v.id)} puts its folders on a server:</span> ${items}</td></tr>`;
+}
+
 // the form that folds a version of this mod into a version of another, empty when there is no other mod
 function mergeForm(mod, allMods) {
   const targets = allMods
@@ -55,7 +71,7 @@ function modLibraryPage({ admin, library, downloads = false, problem, servers, a
           <td class="mod-actions">${downloads ? `<form method="get" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/download" class="inline-form"><button type="submit">Download</button></form>` : ""}<form method="post" action="/admin/mods/${modUrl}/versions/${encodeURIComponent(v.id)}/delete" class="inline-form">
             <button type="submit" class="destructive" ${v.enabledOn.length ? 'disabled title="Switch it off on every server first"' : ""}>Delete version</button>
           </form></td>
-        </tr>`;
+        </tr>${folderRows(modUrl, v)}`;
         })
         .join("");
       const boxes = servers

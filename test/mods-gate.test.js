@@ -375,6 +375,32 @@ test("merging two library mods moves the assignments and shows the form only wit
   assert.equal((await postForm("/admin/mods/..%2Fx/merge", { version: "1", target: "mgate_a|1" }, lib.cookie)).res.status, 400);
 });
 
+test("the library page lists the folders of a version and moves one, and refuses while the version is on", async () => {
+  const lib = makeAdmin("folder-lib", { library: true });
+  const plain = makeAdmin("folder-plain");
+  addVersion("fgate", "1", { "Mods/tech/FGate/a.lua": "a" });
+  const page = await (await get("/admin/mods", lib.cookie)).text();
+  assert.match(page, /action="\/admin\/mods\/fgate\/versions\/1\/folder"/);
+  assert.match(page, /<input type="hidden" name="from" value="Mods\/tech\/FGate">/);
+  assert.match(page, /<input type="text" name="to" value="Mods\/tech\/FGate"/);
+  const out = await postForm("/admin/mods/fgate/versions/1/folder", { from: "Mods/tech/FGate", to: " CoreMods/aircraft/FGate " }, lib.cookie);
+  assert.match(out.text, /Mods\/tech\/FGate is at CoreMods\/aircraft\/FGate now in fgate version 1/);
+  assert.equal(fs.existsSync(path.join(savedGames, "_mod-library", "fgate", "versions", "1", "CoreMods", "aircraft", "FGate", "a.lua")), true);
+  // case: a refused move shows the reason
+  assert.match((await postForm("/admin/mods/fgate/versions/1/folder", { from: "CoreMods/aircraft/FGate", to: "Config/x/y" }, lib.cookie)).text, /A folder is written like/);
+  // case: the version is on for a server, the button is disabled and the agent refuses
+  const holder = makeAdmin("folder-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  modsDb.setAssigned(serverId("one"), "fgate", true);
+  await postForm("/s/one/mods/enable", { mod_id: "fgate", version: "1" }, holder.cookie);
+  assert.match(await (await get("/admin/mods", lib.cookie)).text(), /<button type="submit" disabled title="Switch it off on every server first">Move folder<\/button>/);
+  assert.match((await postForm("/admin/mods/fgate/versions/1/folder", { from: "CoreMods/aircraft/FGate", to: "Mods/tech/FGate" }, lib.cookie)).text, /is on for Inst_One/);
+  // case: a bad form, a bad id, and no permission
+  assert.match((await postForm("/admin/mods/fgate/versions/1/folder", {}, lib.cookie)).text, /The folder and its new place are needed/);
+  assert.equal((await postForm("/admin/mods/..%2Fx/versions/1/folder", { from: "a", to: "b" }, lib.cookie)).res.status, 400);
+  assert.equal((await postForm("/admin/mods/fgate/versions/1/folder", { from: "a", to: "b" }, plain.cookie)).res.status, 403);
+});
+
 test("a bad id or path in a form is refused before the agent is asked", async () => {
   const holder = makeAdmin("bad-holder");
   serversDb.setPermission(holder.id, serverId("one"), "mods", true);
