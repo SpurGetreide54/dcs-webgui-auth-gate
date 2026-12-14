@@ -309,11 +309,36 @@ function linkForm(link) {
 }
 
 // the mod and livery folders found inside a structure folder, shown under its row
-function containsList(contains) {
+// each line says where the folder ends up in the server folder, the script keeps it in step with the destination field
+function containsList(contains, source, destination, inputName) {
   if (!contains || contains.length === 0) return "";
-  const shown = contains.slice(0, 8).map((c) => `<li>${escapeHtml(c.kind)} <strong>${escapeHtml(c.name)}</strong> <span class="hint">${escapeHtml(c.path)}</span></li>`).join("");
+  const shown = contains
+    .slice(0, 8)
+    .map((c) => {
+      const rest = c.path.slice(source.length);
+      const ends = `${destination.replace(/\/+$/, "")}${rest}`;
+      return `<li>${escapeHtml(c.kind)} <strong>${escapeHtml(c.name)}</strong> <span class="hint">in the archive ${escapeHtml(c.path)}, ends up at <span class="ends-at" data-rest="${escapeHtml(rest)}">${escapeHtml(ends)}</span></span></li>`;
+    })
+    .join("");
   const more = contains.length > 8 ? `<li class="hint">and ${contains.length - 8} more</li>` : "";
-  return `<ul class="contains">${shown}${more}</ul>`;
+  return `<ul class="contains" data-for="${escapeHtml(inputName)}">${shown}${more}</ul>`;
+}
+
+// keeps the "ends up at" lines of the review in step with the destination fields
+function reviewScript() {
+  return `<script>
+  document.querySelectorAll("ul.contains").forEach(function (list) {
+    var input = document.querySelector('input[name="' + list.getAttribute("data-for") + '"]');
+    if (!input) return;
+    // rewrites each line from the field's value
+    function update() {
+      list.querySelectorAll(".ends-at").forEach(function (span) {
+        span.textContent = input.value.replace(/\\/+$/, "") + span.getAttribute("data-rest");
+      });
+    }
+    input.addEventListener("input", update);
+  });
+</script>`;
 }
 
 // the review of what the archives hold, with the places to change and the mod's name and version
@@ -327,7 +352,7 @@ function reviewForm(install, library, suggested, remembered = {}) {
           const destination = kept || item.destination;
           return `<tr>
         <td><input type="checkbox" name="keep-${part.n}-${item.index}" ${item.drop ? "" : "checked"} aria-label="Install ${escapeHtml(item.source || part.name)}"></td>
-        <td>${escapeHtml(item.source || "(the files of the archive)")}${containsList(item.contains)}</td>
+        <td>${escapeHtml(item.source || "(the files of the archive)")}${containsList(item.contains, item.source, destination, `dest-${part.n}-${item.index}`)}</td>
         <td>${escapeHtml(item.kind)}</td>
         <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${kept ? ' <span class="hint">remembered</span>' : item.guessed ? ' <span class="hint">guessed</span>' : ""}</td>
       </tr>`;
@@ -363,7 +388,8 @@ function reviewForm(install, library, suggested, remembered = {}) {
   <div class="form-actions">
     <button type="submit" name="action" value="install">Install</button>
   </div>
-</form>`;
+</form>
+${reviewScript()}`;
 }
 
 // the install page: start, add archives, review, finish

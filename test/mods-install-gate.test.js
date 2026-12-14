@@ -224,7 +224,7 @@ test("an archive with its own structure shows the mods inside and names the mod 
   await app().installManager.idle();
   const page = await (await get("/admin/mods/install", lib.cookie)).text();
   assert.match(page, /<strong>Pylons<\/strong>/);
-  assert.match(page, /Mods\/tech\/Pylons/);
+  assert.match(page, /in the archive Mods\/tech\/Pylons, ends up at <span class="ends-at" data-rest="\/tech\/Pylons">Mods\/tech\/Pylons<\/span>/);
   assert.match(page, /name="mod_id" value="Pylons"/);
   await postForm("/admin/mods/install/cancel", {}, lib.cookie);
 });
