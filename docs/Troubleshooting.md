@@ -153,7 +153,7 @@ sudo systemctl restart dcs-webgui-auth-gate
 ```
 
 If it already switched back, write the other letter into `active-slot`,
-see [If the new version does not start](Upgrading.md#if-the-new-version-does-not-start).
+see [If the new version does not start](Upgrading-1.5.0-alpha-to-1.6.0-alpha.md#if-the-new-version-does-not-start).
 
 ## Updates keep restarting into the same slot, or the agent and gate end up on different versions
 
