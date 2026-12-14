@@ -32,4 +32,10 @@ function removeMod(modId) {
   db.prepare("DELETE FROM server_mods WHERE mod_id = ?").run(modId);
 }
 
-module.exports = { getAssignedModIds, setAssigned, getAssignmentsByMod, removeMod };
+// hands every assignment of one mod to another, after the first was merged into the second
+function moveAssignments(fromModId, toModId) {
+  db.prepare("INSERT OR IGNORE INTO server_mods (server_id, mod_id) SELECT server_id, ? FROM server_mods WHERE mod_id = ?").run(toModId, fromModId);
+  db.prepare("DELETE FROM server_mods WHERE mod_id = ?").run(fromModId);
+}
+
+module.exports = { getAssignedModIds, setAssigned, getAssignmentsByMod, removeMod, moveAssignments };

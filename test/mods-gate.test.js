@@ -349,6 +349,32 @@ test("the library page renames a mod and keeps its id, and only the library perm
   assert.equal((await postForm("/admin/mods/..%2Fx/rename", { name: "x" }, lib.cookie)).res.status, 400);
 });
 
+test("merging two library mods moves the assignments and shows the form only with another mod", async () => {
+  const lib = makeAdmin("merge-lib", { library: true });
+  const plain = makeAdmin("merge-plain");
+  addVersion("mgate_a", "1", { "Mods/tech/MgA/a.lua": "a" });
+  addVersion("mgate_b", "1", { "CoreMods/x/MgB/b.lua": "b" });
+  await postForm("/admin/mods/mgate_b/assign", { server: [String(serverId("one")), String(serverId("two"))] }, lib.cookie);
+  await postForm("/admin/mods/mgate_a/assign", { server: String(serverId("one")) }, lib.cookie);
+  const page = await (await get("/admin/mods", lib.cookie)).text();
+  assert.match(page, /action="\/admin\/mods\/mgate_b\/merge"/);
+  assert.match(page, /<option value="mgate_a\|1">mgate_a \(mgate_a\) version 1<\/option>/);
+  const out = await postForm("/admin/mods/mgate_b/merge", { version: "1", target: "mgate_a|1" }, lib.cookie);
+  assert.match(out.text, /mgate_b version 1 is part of mgate_a version 1 now\. mgate_b is gone from the library/);
+  assert.equal(fs.existsSync(path.join(savedGames, "_mod-library", "mgate_a", "versions", "1", "CoreMods", "x", "MgB", "b.lua")), true);
+  assert.deepEqual(modsDb.getAssignedModIds(serverId("one")).filter((m) => m.startsWith("mgate_")), ["mgate_a"]);
+  assert.deepEqual(modsDb.getAssignedModIds(serverId("two")).filter((m) => m.startsWith("mgate_")), ["mgate_a"], "the server that had only the source has the target now");
+  // case: a refused merge shows the reason and moves nothing
+  addVersion("mgate_c", "1", { "Mods/tech/MgA/a.lua": "same path" });
+  const refused = await postForm("/admin/mods/mgate_c/merge", { version: "1", target: "mgate_a|1" }, lib.cookie);
+  assert.match(refused.text, /is in both mods\. Nothing was moved/);
+  assert.deepEqual(modsDb.getAssignedModIds(serverId("one")).filter((m) => m.startsWith("mgate_")), ["mgate_a"]);
+  // case: a bad form, and no permission
+  assert.match((await postForm("/admin/mods/mgate_c/merge", { version: "1", target: "nonsense" }, lib.cookie)).text, /Pick a version and the mod/);
+  assert.equal((await postForm("/admin/mods/mgate_c/merge", { version: "1", target: "mgate_a|1" }, plain.cookie)).res.status, 403);
+  assert.equal((await postForm("/admin/mods/..%2Fx/merge", { version: "1", target: "mgate_a|1" }, lib.cookie)).res.status, 400);
+});
+
 test("a bad id or path in a form is refused before the agent is asked", async () => {
   const holder = makeAdmin("bad-holder");
   serversDb.setPermission(holder.id, serverId("one"), "mods", true);

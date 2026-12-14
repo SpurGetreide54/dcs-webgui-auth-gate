@@ -23,6 +23,20 @@ function flashLines({ error, notice }) {
 
 // section: the library page
 
+// the form that folds a version of this mod into a version of another, empty when there is no other mod
+function mergeForm(mod, allMods) {
+  const targets = allMods
+    .filter((other) => other.id !== mod.id)
+    .flatMap((other) => other.versions.map((v) => `<option value="${escapeHtml(other.id)}|${escapeHtml(v.id)}">${escapeHtml(other.name)} (${escapeHtml(other.id)}) version ${escapeHtml(v.id)}</option>`));
+  if (targets.length === 0 || mod.versions.length === 0) return "";
+  const versions = mod.versions.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.id)}</option>`).join("");
+  const sure = `Merge this mod into the chosen one? Both versions must be off on every server and the server stopped. The files move, and this mod is gone when no other version is left.`;
+  return `<form method="post" action="/admin/mods/${encodeURIComponent(mod.id)}/merge" class="inline-form" onsubmit="return confirm(${escapeHtml(JSON.stringify(sure))})">
+    <label>Merge version <select name="version">${versions}</select> into <select name="target">${targets.join("")}</select></label>
+    <button type="submit">Merge</button>
+  </form>`;
+}
+
 // the library, one card per mod: versions, where each is on, and the servers it is assigned to
 // servers are rows with id, name and instance_name, assignments maps a mod id to a set of server ids
 function modLibraryPage({ admin, library, downloads = false, problem, servers, assignments, error, notice }) {
@@ -63,6 +77,7 @@ function modLibraryPage({ admin, library, downloads = false, problem, servers, a
     <p class="hint">Taking a server off the list switches the mod off there.</p>
     <button type="submit">Save servers</button>
   </form>
+  ${mergeForm(mod, library.mods)}
   <form method="post" action="/admin/mods/${modUrl}/delete">
     <button type="submit" class="destructive" ${anyOn ? 'disabled title="Switch it off on every server first"' : ""}>Delete mod and all versions</button>
   </form>

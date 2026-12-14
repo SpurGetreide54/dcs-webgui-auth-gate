@@ -203,6 +203,30 @@ function register(app, { requireServerAccess }) {
     res.redirect("/admin/mods");
   }));
 
+  // folds one version of a mod into a version of another, the server assignments follow
+  // see docs/Why.md#why-does-a-merge-need-the-server-stopped
+  app.post("/admin/mods/:modId/merge", libraryGuard, form, asyncHandler(async (req, res) => {
+    const sourceId = req.params.modId;
+    if (!isId(sourceId)) return res.status(400).send("Invalid mod id.");
+    const { version, target } = req.body || {};
+    // the target arrives as "<mod id>|<version>"
+    const [targetId, targetVersion] = typeof target === "string" ? target.split("|") : [];
+    if (!isId(version) || !isId(targetId) || !isId(targetVersion)) {
+      flash.setFlash(res, { error: "Pick a version and the mod to merge it into." });
+      return res.redirect("/admin/mods");
+    }
+    const result = await modsClient.mergeMods(sourceId, version, targetId, targetVersion, req.admin.username);
+    if (result.ok) {
+      // case: the source mod is gone, the servers that could use it use the target now
+      if (result.data.sourceRemoved) modsDb.moveAssignments(sourceId, targetId);
+      console.log(`mods: ${req.admin.username} merged ${sourceId} version ${version} into ${targetId} version ${targetVersion}`);
+      flash.setFlash(res, { notice: `${sourceId} version ${version} is part of ${targetId} version ${targetVersion} now.${result.data.sourceRemoved ? ` ${sourceId} is gone from the library.` : ""}` });
+    } else {
+      flash.setFlash(res, { error: result.error });
+    }
+    res.redirect("/admin/mods");
+  }));
+
   // saves which servers may use a mod, switching it off where it loses access
   app.post("/admin/mods/:modId/assign", libraryGuard, form, asyncHandler(async (req, res) => {
     const modId = req.params.modId;
