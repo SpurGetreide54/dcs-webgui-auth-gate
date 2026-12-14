@@ -2,6 +2,7 @@
 // see docs/Why.md#why-does-the-agent-keep-mods-in-one-library-and-link-them-into-servers
 
 const { layout, escapeHtml, serverStateLine } = require("./views");
+const { typeOfPath, kindLabel } = require("./modType");
 
 // section: shared pieces
 
@@ -338,6 +339,29 @@ function reviewScript() {
     }
     input.addEventListener("input", update);
   });
+  ${typeOfPath.toString()}
+  // shows the type of each row from its destination, a structure row from the mods inside it
+  document.querySelectorAll(".kind-cell").forEach(function (cell) {
+    var name = cell.getAttribute("data-for");
+    var input = document.querySelector('input[name="' + name + '"]');
+    var list = document.querySelector('ul.contains[data-for="' + name + '"]');
+    if (!input) return;
+    // rewrites the cell from the field and the lines under the row
+    function update() {
+      if (cell.getAttribute("data-structure") === "1") {
+        var seen = [];
+        Array.prototype.forEach.call(list ? list.querySelectorAll(".ends-at") : [], function (span) {
+          var type = typeOfPath(span.textContent);
+          if (seen.indexOf(type) === -1) seen.push(type);
+        });
+        cell.textContent = seen.length ? seen.join(", ") : "files";
+        return;
+      }
+      var type = typeOfPath(input.value);
+      cell.textContent = type === "mod" ? cell.getAttribute("data-kind") : type;
+    }
+    input.addEventListener("input", update);
+  });
 </script>`;
 }
 
@@ -353,8 +377,8 @@ function reviewForm(install, library, suggested, remembered = {}) {
           return `<tr>
         <td><input type="checkbox" name="keep-${part.n}-${item.index}" ${item.drop ? "" : "checked"} aria-label="Install ${escapeHtml(item.source || part.name)}"></td>
         <td>${escapeHtml(item.source || "(the files of the archive)")}${containsList(item.contains, item.source, destination, `dest-${part.n}-${item.index}`)}</td>
-        <td>${escapeHtml(item.kind)}</td>
-        <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${kept ? ' <span class="hint">remembered</span>' : item.guessed ? ' <span class="hint">guessed</span>' : ""}</td>
+        <td><span class="kind-cell" data-for="dest-${part.n}-${item.index}" data-structure="${item.kind === "structure" ? 1 : 0}" data-kind="${escapeHtml(item.kind)}">${escapeHtml(kindLabel(item, destination))}</span></td>
+        <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${kept ? ' <span class="hint">remembered</span>' : item.guessed ? ` <span class="hint">guessed${item.reason ? `, ${escapeHtml(item.reason)}` : ""}</span>` : ""}</td>
       </tr>`;
         })
         .join("");

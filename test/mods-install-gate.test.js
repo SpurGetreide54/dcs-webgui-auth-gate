@@ -226,6 +226,21 @@ test("an archive with its own structure shows the mods inside and names the mod 
   assert.match(page, /<strong>Pylons<\/strong>/);
   assert.match(page, /in the archive Mods\/tech\/Pylons, ends up at <span class="ends-at" data-rest="\/tech\/Pylons">Mods\/tech\/Pylons<\/span>/);
   assert.match(page, /name="mod_id" value="Pylons"/);
+  // the Kind column shows the type, not the package kind
+  assert.match(page, /<span class="kind-cell"[^>]*data-structure="1"[^>]*>tech<\/span>/);
+  await postForm("/admin/mods/install/cancel", {}, lib.cookie);
+});
+
+test("an unstructured aircraft mod is guessed as aircraft with the reason, a plain one as tech", async () => {
+  const lib = makeAdmin("inst-lib6", { library: true });
+  await postForm("/admin/mods/install/start", {}, lib.cookie);
+  await upload(lib.cookie, "Plane.zip", archive({ "Plane/entry.lua": 'make_flyable("Plane", current_mod_path)' }), 1000);
+  await postForm("/admin/mods/install/part", { fileName: "Plane.zip" }, lib.cookie);
+  await app().installManager.idle();
+  const page = await (await get("/admin/mods/install", lib.cookie)).text();
+  assert.match(page, /value="Mods\/aircraft\/Plane"/);
+  assert.match(page, /guessed, entry\.lua calls make_flyable/);
+  assert.match(page, /<span class="kind-cell"[^>]*data-structure="0"[^>]*>aircraft<\/span>/);
   await postForm("/admin/mods/install/cancel", {}, lib.cookie);
 });
 

@@ -2095,6 +2095,22 @@ archive says.<br>A mod made of several archives is one library version:
 the parts merge into the same folders, and two parts that bring the same
 file are refused, because a silent overwrite would hide which one wins.
 
+## Why does the review page show a mod type and not a package kind?
+
+A user asks what a mod is (an aircraft, a tech object like a pylon, a
+terrain), not how its archive was laid out.<br>The page therefore shows the
+type that DCS itself gives a mod through its folder: `Mods\<group>\<name>`
+or `CoreMods\<group>\<name>` is of the type `<group>`, a folder under
+`Liveries` is a livery. An archive that brings its own structure shows the
+types of the mods inside it, the agent searches the structure folders for
+folders with an `entry.lua` or `description.lua`.<br>The type follows the
+destination field, because the destination is what decides the group DCS
+loads the mod from. An edit of the field changes the type shown, so a wrong
+guess is visible before anything is installed.<br>An archive without
+structure gets only a hint: a mod whose `entry.lua` calls `make_flyable` is
+offered under `Mods\aircraft`, everything else under `Mods\tech`. The
+file names no type itself, so this is a guess and the page says why.
+
 ## Why does the agent run 7-Zip as a program and check the list first?
 
 A mod archive may be a zip, a 7z or a rar, and the agent is one
