@@ -541,6 +541,7 @@ const MOD_ERROR_STATUS = {
   "not-found": 404,
   "no-instance": 404,
   "not-staged": 404,
+  "bad-name": 400,
   failed: 500,
 };
 
@@ -590,6 +591,13 @@ app.get("/admin/mods/library/:modId/:version/download", checkToken, asyncHandler
 app.delete("/admin/mods/library/:modId/:version?", checkToken, asyncHandler(async (req, res) => {
   const result = await req.app.locals.modEngine.deleteFromLibrary({ modId: req.params.modId, version: req.params.version });
   if (result.ok) console.log(`mods: deleted ${req.params.modId}${req.params.version ? ` version ${req.params.version}` : ""} from the library`);
+  sendModResult(res, result);
+}));
+
+// sets the display name of a library mod
+app.post("/admin/mods/library/:modId/rename", checkToken, express.json(), asyncHandler(async (req, res) => {
+  const result = await req.app.locals.modEngine.renameMod({ modId: req.params.modId, name: req.body?.name });
+  if (result.ok) console.log(`mods: ${req.params.modId} is now called ${JSON.stringify(result.name)}, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
   sendModResult(res, result);
 }));
 

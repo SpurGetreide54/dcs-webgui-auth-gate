@@ -173,3 +173,15 @@ test("a staged folder can be cancelled and the pending routes refuse an unknown 
   assert.equal((await call("POST", "/admin/mods/server/Nope/pending/apply")).status, 404);
   assert.equal((await call("POST", "/admin/mods/server/Nope/pending/cancel", { rel: "a" })).status, 404);
 });
+
+test("the rename route needs the token, sets the name and answers 400 and 404 for a bad name and a missing mod", async () => {
+  assert.equal((await fetch(`${base}/admin/mods/library/alpharen/rename`, { method: "POST" })).status, 401);
+  addVersion("alpharen", "1", { "Mods/tech/AlphaRen/a.lua": "a" });
+  let res = await call("POST", "/admin/mods/library/alpharen/rename", { name: "Alpha Renamed", requestedBy: "tester" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).name, "Alpha Renamed");
+  const mods = (await (await call("GET", "/admin/mods/library")).json()).mods;
+  assert.equal(mods.find((m) => m.id === "alpharen").name, "Alpha Renamed");
+  assert.equal((await call("POST", "/admin/mods/library/alpharen/rename", { name: "" })).status, 400);
+  assert.equal((await call("POST", "/admin/mods/library/ghostmod/rename", { name: "x" })).status, 404);
+});
