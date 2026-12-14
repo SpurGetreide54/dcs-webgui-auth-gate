@@ -436,7 +436,10 @@ test("the library listing shows names, versions and where each is on", async () 
   await engine.enable(args({ modId: "alpha", version: "2" }));
   const { mods } = await engine.listLibrary();
   assert.deepEqual(mods.map((m) => m.name), ["Alpha Pack", "beta"]);
-  assert.deepEqual(mods[0].versions, [{ id: "1", enabledOn: [] }, { id: "2", enabledOn: ["Srv"] }]);
+  assert.deepEqual(mods[0].versions, [
+    { id: "1", folders: ["Mods/tech/Alpha"], enabledOn: [] },
+    { id: "2", folders: ["Mods/tech/Alpha"], enabledOn: ["Srv"] },
+  ]);
   assert.deepEqual((await createModEngine({ savedGamesRoot: path.join(root, "nowhere") }).listLibrary()).mods, []);
 });
 
@@ -750,4 +753,88 @@ test("a source that holds a link is refused", async () => {
   const refused = await engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1" });
   assert.equal(refused.code, "conflict");
   assert.match(refused.error, /link or a special file/);
+});
+
+// section: changing where a folder lands
+
+const moveArgs = (extra = {}) => ({ modId: "a", version: "1", from: "Mods/tech/A", to: "Mods/aircraft/A", ...extra });
+
+test("the listing names the own folders of each version across the roots", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/aircraft/BO105/x.lua": "x", "CoreMods/aircraft/BO105/y.lua": "y", "Liveries/F-16C/Skin/s.lua": "s", "Scripts/hook.lua": "h", "Mods/loose.txt": "l" });
+  assert.deepEqual((await engine.listLibrary()).mods[0].versions[0].folders, ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105", "Liveries/F-16C/Skin"]);
+});
+
+test("moving a folder renames it inside the version and removes the group it emptied", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/entry.lua": "a", "Mods/tech/A/sub/more.lua": "m" });
+  fs.writeFileSync(path.join(root, "_mod-library", "a", "destinations.json"), JSON.stringify({ destinations: { A: "Mods/tech/A", Other: "Mods/tech/Other" } }));
+  const result = await engine.moveFolder(moveArgs());
+  assert.deepEqual([result.ok, result.from, result.to], [true, "Mods/tech/A", "Mods/aircraft/A"]);
+  assert.equal(fs.readFileSync(version(root, "a", "1", "Mods", "aircraft", "A", "sub", "more.lua"), "utf8"), "m");
+  assert.equal(exists(version(root, "a", "1", "Mods", "tech")), false, "the emptied group is gone");
+  assert.equal(exists(version(root, "a", "1", "Mods")), true, "the root still holds the new group");
+  assert.deepEqual(JSON.parse(fs.readFileSync(lib(root, "a", "destinations.json"), "utf8")), { destinations: { A: "Mods/aircraft/A", Other: "Mods/tech/Other" } });
+  // case: to another root, the old root goes when it is empty
+  assert.equal((await engine.moveFolder(moveArgs({ from: "Mods/aircraft/A", to: "CoreMods/aircraft/A" }))).ok, true);
+  assert.equal(exists(version(root, "a", "1", "Mods")), false);
+  assert.deepEqual((await engine.listLibrary()).mods[0].versions[0].folders, ["CoreMods/aircraft/A"]);
+});
+
+test("the moved folder is linked at its new place by a switch-on", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/entry.lua": "a" });
+  await engine.moveFolder(moveArgs());
+  await engine.enable(args({ modId: "a", version: "1" }));
+  assert.equal(isLink(path.join(instanceDir, "Mods", "aircraft", "A")), true);
+  assert.equal(exists(path.join(instanceDir, "Mods", "tech", "A")), false);
+});
+
+test("moving a folder is refused for a bad path, a placeholder, a forbidden root, the same place and a missing folder", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/entry.lua": "a" });
+  for (const to of ["Mods/tech", "Config/x/A", "Mods/../x/A", "Mods/<unit>/A", "Scripts/x/A", "Mods/tech/A/..", "", undefined]) {
+    assert.equal((await engine.moveFolder(moveArgs({ to }))).code, "bad-path", String(to));
+  }
+  assert.equal((await engine.moveFolder(moveArgs({ to: "mods/TECH/a" }))).code, "bad-path", "the same place in another case");
+  assert.equal((await engine.moveFolder(moveArgs({ from: "Mods/tech/Missing" }))).code, "not-found");
+  assert.equal((await engine.moveFolder(moveArgs({ modId: "ghost" }))).code, "no-version");
+  assert.equal((await engine.moveFolder(moveArgs({ modId: "../x" }))).code, "bad-id");
+  assert.equal((await engine.moveFolder(moveArgs({ version: undefined }))).code, "bad-id");
+  assert.equal(exists(version(root, "a", "1", "Mods", "tech", "A", "entry.lua")), true, "nothing moved");
+});
+
+test("moving a folder is refused when the destination exists in any case, a server has the version on or a download holds it", async () => {
+  const { root, engine, args } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/entry.lua": "a", "Mods/aircraft/Taken/t.lua": "t" });
+  const taken = await engine.moveFolder(moveArgs({ to: "Mods/AIRCRAFT/taken" }));
+  assert.equal(taken.code, "exists");
+  const download = await engine.openDownload({ modId: "a", version: "1" });
+  assert.equal((await engine.moveFolder(moveArgs())).code, "busy");
+  download.release();
+  await engine.enable(args({ modId: "a", version: "1" }));
+  const inUse = await engine.moveFolder(moveArgs());
+  assert.equal(inUse.code, "in-use");
+  assert.match(inUse.error, /is on for Srv/);
+  assert.equal(exists(version(root, "a", "1", "Mods", "tech", "A", "entry.lua")), true);
+});
+
+test("a locked folder is refused with the stop-the-server message and stays where it is", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/entry.lua": "a" });
+  const locked = version(root, "a", "1", "Mods", "tech", "A");
+  const original = fsp.rename;
+  mock.method(fsp, "rename", async (from, to) => {
+    if (path.resolve(from) === path.resolve(locked)) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return original(from, to);
+  });
+  let result;
+  try {
+    result = await engine.moveFolder(moveArgs());
+  } finally {
+    fsp.rename.mock.restore();
+  }
+  assert.equal(result.code, "locked");
+  assert.match(result.error, /Stop the server and try again/);
+  assert.equal(exists(locked), true);
 });

@@ -460,13 +460,51 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
         .sort()
         .map((version) => ({
           id: version,
+          folders: [],
           enabledOn: Object.entries(states)
             .filter(([, state]) => state.enabled[modId] && state.enabled[modId].version === version)
             .map(([instanceName]) => instanceName),
         }));
+      // each version lists its own folders, the ones a switch-on links
+      for (const v of versions) v.folders = await listOwnFolders(versionDir(modId, v.id));
       mods.push({ id: modId, name: typeof meta.name === "string" && meta.name ? meta.name : modId, versions });
     }
     return { mods };
+  }
+
+  // the mod folders of one version, as <root>/<group>/<name>, found two levels down without reading deeper
+  async function listOwnFolders(versionPath) {
+    const found = [];
+    const folderNames = async (dir) => {
+      try {
+        return (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name);
+      } catch {
+        return [];
+      }
+    };
+    for (const rootName of LINK_ROOTS) {
+      for (const group of await folderNames(path.join(versionPath, rootName))) {
+        for (const name of await folderNames(path.join(versionPath, rootName, group))) found.push(`${rootName}/${group}/${name}`);
+      }
+    }
+    return found;
+  }
+
+  // the path of a name that may differ in case on disk, null when a part is missing
+  async function findIgnoringCase(base, segments) {
+    let current = base;
+    for (const segment of segments) {
+      let names = [];
+      try {
+        names = await fs.readdir(current);
+      } catch {
+        return null;
+      }
+      const hit = names.find((name) => name.toLowerCase() === segment.toLowerCase());
+      if (!hit) return null;
+      current = path.join(current, hit);
+    }
+    return current;
   }
 
   // sets the display name of a mod, the id and every file stay as they are
@@ -520,6 +558,73 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
         if (rest.length === 0) await fs.rm(modDir(modId), { recursive: true, force: true });
       }
       return { ok: true };
+    });
+  }
+
+  // section: changing where a folder lands
+
+  // moves a mod's own folder to another place inside one version, so a switch-on links it there
+  // from and to are <root>/<group>/<name>, the version is off on every server and no download holds it
+  async function moveFolder({ modId, version, from, to }) {
+    const bad = checkIds(modId, version);
+    if (bad) return bad;
+    // case: a version is needed
+    if (version === undefined) return fail("bad-id", "The version is not valid.");
+    const source = splitModRel(from);
+    const dest = splitModRel(to);
+    // case: a path that is not <root>/<group>/<name> with a root a mod may use
+    if (!source || !dest) return fail("bad-path", `A folder is written like ${LINK_ROOTS[0]}/<group>/<name>, the first part is one of ${LINK_ROOTS.join(", ")}.`);
+    // case: the folder would stay where it is
+    if (from.toLowerCase() === to.toLowerCase()) return fail("bad-path", "The folder is there already.");
+    return exclusive(async () => {
+      const users = Object.entries(await readAllStates())
+        .filter(([, state]) => state.enabled[modId] && state.enabled[modId].version === version)
+        .map(([instanceName]) => instanceName);
+      // case: a server runs it, its links point at the old place
+      if (users.length) return fail("in-use", `${modId} version ${version} is on for ${users.join(", ")}. Switch it off there first.`);
+      // case: a download reads it
+      if (downloading.has(`${modId}/${version}`)) return fail("busy", "A download of this mod is running. Try again when it is done.");
+      const versionPath = versionDir(modId, version);
+      const stat = await lstatOrNull(versionPath);
+      // case: that version is not in the library
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return fail("no-version", `${modId} version ${version} is not in the library.`);
+      const fromPath = path.join(versionPath, ...source);
+      const fromStat = await lstatOrNull(fromPath);
+      // case: the folder is not in the version
+      if (!fromStat || !fromStat.isDirectory() || fromStat.isSymbolicLink()) return fail("not-found", `${from} is not a folder of ${modId} version ${version}.`);
+      // case: something sits at the destination, in any letter case
+      if (await findIgnoringCase(versionPath, dest)) return fail("exists", `${to} is in ${modId} version ${version} already.`);
+      const toPath = path.join(versionPath, ...dest);
+      try {
+        await fs.mkdir(path.dirname(toPath), { recursive: true });
+        await fs.rename(fromPath, toPath);
+      } catch (err) {
+        // case: a file inside is in use, most likely by the running server
+        if (LOCK_CODES.includes(err.code)) return fail("locked", `A file in ${from} is in use, most likely by the running server (${err.code}). Stop the server and try again.`);
+        return fail("failed", `The folder could not be moved: ${err.message}`);
+      }
+      // the group and the root it left are removed when nothing else is in them
+      for (const emptied of [path.dirname(fromPath), path.dirname(path.dirname(fromPath))]) {
+        try {
+          await fs.rmdir(emptied);
+        } catch {
+          // case: not empty or gone, leave it
+        }
+      }
+      // remembered destinations that named the old place follow the folder
+      const destinationsFile = path.join(modDir(modId), "destinations.json");
+      const remembered = await readJson(destinationsFile, null);
+      if (remembered && remembered.destinations && typeof remembered.destinations === "object") {
+        let changed = false;
+        for (const [key, value] of Object.entries(remembered.destinations)) {
+          if (value === from) {
+            remembered.destinations[key] = to;
+            changed = true;
+          }
+        }
+        if (changed) await writeJsonAtomic(destinationsFile, remembered);
+      }
+      return { ok: true, modId, version, from, to };
     });
   }
 
@@ -972,7 +1077,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     }
   }
 
-  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, renameMod, mergeMods, recover, openDownload };
+  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, renameMod, mergeMods, moveFolder, recover, openDownload };
 }
 
 module.exports = {
