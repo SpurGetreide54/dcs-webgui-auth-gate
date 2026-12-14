@@ -2304,3 +2304,22 @@ crash in the middle leaves links that point nowhere. It would buy nothing over
 a name, which people read and the id is only a key.<br>So the name changes at
 any time, also while a server runs, because no folder moves. A mod that needs
 another id is installed again under the new one.
+
+## Why does a merge need the server stopped?
+
+A merge moves the files of one library version into another version, as one
+rename for each folder or file the target lacks.<br>Both versions have to be
+off on every server first. A switch-off removes the folder link but not the
+files the running server already opened through it. DCS keeps them open until
+it stops, and Windows refuses to rename a folder that holds an open file, the
+same refusal as in [Why does moving a folder into the library wait for a restart?](#why-does-moving-a-folder-into-the-library-wait-for-a-restart).<br>
+Unlike that move, a merge does not wait for a restart. The move of a
+hand-installed folder knows its one server and the stop that frees it. A
+merge touches a library that every server shares, so the agent cannot tell
+which stop would free which folder, and a queue for it would hide a change
+that no page shows. It refuses, names the cause, and the admin stops the
+server and tries again.<br>The merge is all or nothing. Every planned rename
+is written to a journal before the first one runs. A refused rename puts the
+earlier ones back, and a crash is undone, or the clean up finished, when the
+agent starts. A path that both versions hold refuses the whole merge before
+anything moves, a file is never overwritten.
