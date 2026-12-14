@@ -292,6 +292,8 @@ ul.server-list li.server-row {
 .mod-card td.mod-actions .inline-form + .inline-form { margin-top: 0; margin-left: 0.5rem; }
 /* each form is centred on the line, a form with a select has a different baseline than a lone button */
 .mod-card td.mod-actions .inline-form { vertical-align: middle; }
+/* the button stays centred in its form, the card rule above would pin it to the top */
+.mod-card td .inline-form > button { align-self: center; }
 /* a small form inside a table row or header, no panel of its own */
 .inline-form, .restart-hint {
   display: inline-flex;
