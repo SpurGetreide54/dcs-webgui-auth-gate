@@ -25,9 +25,9 @@ The agent updates `agent.exe` itself. It does not update what only
 Without this step the agent still works, but a mod archive is refused
 with "7-Zip is not installed next to the agent".
 
-1. Download the agent zip of the version the agent now runs, from
-   [GitHub Releases](https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases).
-   Unpack it into a new folder.
+1. Download
+   [agent-1.7.0-alpha.zip](https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases/download/1.7.0-alpha/agent-1.7.0-alpha.zip)
+   and unpack it into a new folder.
 2. Double-click `Install.cmd` and accept the administrator prompt. The
    installer window opens with the values of the installed service.
 3. Click **Apply changes**. The bind address, the firewall address and
