@@ -16,6 +16,8 @@ auth-gate also reads `.env` in its own working directory.<br>See
 | `WEBGUI_CONTROL_PORT` | No | `8088` | Must match the reverse proxy's second server block. See [Installation](Installation.md). |
 | `BRAND_NAME` | No | `DCS Auth Gate` | Shown in the navbar. |
 | `AUTH_GATE_STATE_DIR` | Production only | none | Required for A/B self-update. Derives `webgui-static/`, `active-slot`, `auth-gate.log`, and `auth-gate.sqlite` as fixed sub-paths of this one directory. See [A/B Self-Update](A-B-Self-Update.md). |
+| `AGENT_RELAY_TIMEOUT_MS` | No | `60000` | How long a call to the mission-agent may take before the auth-gate gives up. |
+| `UPDATE_DOWNLOAD_TIMEOUT_MS` | No | `600000` (10 min) | How long the download of a release archive may take during an update. |
 
 ### Deprecated, still work
 
@@ -40,6 +42,11 @@ Runs on a different machine. Never reads the auth-gate's `.env`.
 | `DCS_SAVED_GAMES_ROOT` | Yes in production | none | The real `Saved Games` folder on the physical host. |
 | `MAX_MISSION_BYTES` | No | `209715200` (200 MB) | Largest `.miz` upload accepted. |
 | `AGENT_LOG_FILE` | No | none (stdout only) | Where NSSM's own log capture is read from on `/admin/logs`. |
+| `AGENT_BIND_ADDRESS` | No | every interface | The one address the agent listens on. `install.ps1 -AgentBindAddress` sets it. The agent waits for an address that is not on the host yet. |
+| `AGENT_MOD_DOWNLOADS` | No | on | `off` makes the agent refuse the download of a mod from the library. `install.ps1 -DisableModDownloads` sets it. |
+| `SEVEN_ZIP_PATH` | No | `7z.exe` on the path | The 7-Zip program that unpacks mod archives. `install.ps1` sets it to its own copy in the install directory. |
+| `MAX_MOD_ARCHIVE_BYTES` | No | `2147483648` (2 GB) | Largest mod archive taken in, by upload or by link. |
+| `AGENT_KEY_STATE_FILE` | No | install directory | Where the update trust state is kept. `install.ps1` pins it. |
 
 ## Values that must match on both sides
 
