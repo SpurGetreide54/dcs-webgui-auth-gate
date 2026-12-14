@@ -1550,6 +1550,19 @@ base64 text of the whole call with every value as a quoted string literal.
 That avoids Windows command line quoting, where a value with a quote, a
 trailing backslash or a leading dash would be read wrong.
 
+The log box shows the output stream of the child and drops its error
+stream when that starts with `#< CLIXML`. An encoded command with a
+redirected error stream repeats every `Write-Host` line there as XML, the
+same text is already on the output stream, and a stopped run writes its
+"Failed: ..." line to the output stream too. NSSM prints UTF-16, so its
+lines hold NUL characters that would cut a line short in the box, they are
+removed before a line is shown.
+
+The token the window shows is the one the agent uses: a token set on the
+service wins, the generated one in `agent-token.txt` is the fallback. The
+agent writes that file only when no token is set, so with a chosen token
+the file does not exist.
+
 ## Why does only the installer window ask for administrator rights?
 
 The window starts itself again through the UAC prompt when it is not
