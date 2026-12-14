@@ -99,6 +99,25 @@ loaded, so the move is staged and runs when the server stops. See
 | "Last try" names another reason | The folder is gone, or the library has a mod of that name now. Press **Cancel**, the folder stays as it is. |
 | One mod has a folder under `Mods` and one under `CoreMods` | Tick both under "Installed by hand" and press **Move the ticked folders into the library as one mod**. Moved one by one, they become two library mods. |
 
+## A merge of two library mods is refused
+
+The mod library page has **Merge** on each mod. It moves the files of one
+version into a version of another mod. See
+[Why does a merge need the server stopped?](Why.md#why-does-a-merge-need-the-server-stopped).
+
+| Message | Cause and fix |
+|---|---|
+| "... is on for `<server>`. Switch it off there first." | A server has one of the two versions on. Switch it off on that server's mods page. |
+| "A file in `<mod>` is in use, most likely by the running server" | The server loaded the mod and still holds its files. Stop the server, then merge again. A switch-off alone does not free them. |
+| "`<path>` is in both mods. Nothing was moved." | Both versions hold the same file. A file is never overwritten. Delete or rename the file on the host, or merge a different version. |
+| "A download of `<mod>` is running." | Try again when the download is done. |
+
+The merge is all or nothing. A refused or interrupted merge puts every file
+back, an interrupted one when the agent starts again. The merged-in mod is
+gone from the library when it had no other version, and the servers that
+could use it can use the target. Its remembered install destinations are
+dropped.
+
 ## A restart stopped the server and it did not come back
 
 The agent only stops the server process. A scheduled task on the DCS
