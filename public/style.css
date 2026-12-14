@@ -290,6 +290,8 @@ ul.server-list li.server-row {
 .mod-card td.mod-actions { text-align: right; }
 /* a second form in one action cell sits beside the first, not under it (see form + form above) */
 .mod-card td.mod-actions .inline-form + .inline-form { margin-top: 0; margin-left: 0.5rem; }
+/* each form is centred on the line, a form with a select has a different baseline than a lone button */
+.mod-card td.mod-actions .inline-form { vertical-align: middle; }
 /* a small form inside a table row or header, no panel of its own */
 .inline-form, .restart-hint {
   display: inline-flex;
