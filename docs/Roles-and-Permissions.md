@@ -63,7 +63,7 @@ all of them. The popup says so.
 | Permission | Gates |
 |---|---|
 | Mod library (per account, not per server) | The `/admin/mods` page: installing a mod from an upload or a link, assigning it to servers, downloading a version and deleting a mod for every server. |
-| `mods` (per server) | The server's mods page: switching an assigned mod on or off, choosing its version, downloading a version, taking a mod off the server's list, and moving a hand-installed folder into the library. |
+| `mods` (per server) | The server's mods page: switching an assigned mod on or off, choosing its version, downloading a version, taking a mod off the server's list, and moving a hand-installed folder into the library. A folder the running server holds open waits for the next restart, or for **Try now**. |
 
 Nobody gets `restart`, `mods` or the mod library automatically, not even
 a site admin, and an upgrade never grants them.

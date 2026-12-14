@@ -85,6 +85,20 @@ The page names the cause. Fix it on the DCS host:
 | "7-Zip is not installed next to the agent. Run the installer again." | A self-update replaces `agent.exe` only. Open `Install.cmd` from the agent zip of the running version and click **Apply changes**. See [Upgrading](Upgrading-1.6.0-alpha-to-1.7.0-alpha.md#2-run-the-installer-again-on-the-dcs-host). |
 | No **Download** buttons for a mod | The host owner turned mod downloads off. Tick **Allow mod downloads through the auth gate** in the installer window, or run `install.ps1` with `-DisableModDownloads:$false`. |
 
+## A folder stays in "Waiting for the next restart"
+
+Moving a hand-installed folder into the library needs the server to have
+the folder closed. A running server holds the files of every mod it
+loaded, so the move is staged and runs when the server stops. See
+[Why does moving a folder into the library wait for a restart?](Why.md#why-does-moving-a-folder-into-the-library-wait-for-a-restart).
+
+| Sign | Cause and fix |
+|---|---|
+| The folder is listed under "Waiting for the next restart" | Restart the server from its restart page, or stop it by hand and press **Try now**. |
+| After a restart the folder still waits, "Last try" says a file is in use | The server started again before the move ran, or something else holds a file. Stop the server, press **Try now**, then start it. |
+| "Last try" names another reason | The folder is gone, or the library has a mod of that name now. Press **Cancel**, the folder stays as it is. |
+| One mod has a folder under `Mods` and one under `CoreMods` | Move them one after the other and give each its own library name. The library cannot join them into one mod yet. |
+
 ## A restart stopped the server and it did not come back
 
 The agent only stops the server process. A scheduled task on the DCS

@@ -2271,3 +2271,23 @@ Only an account with the mod library permission can start one.<br>
 An upload through the gate needs no outbound access. A host owner who blocks
 outbound traffic for the agent loses only the link download, and the upload of
 an archive from the browser still works.
+
+## Why does moving a folder into the library wait for a restart?
+
+Moving a hand-installed folder into the library is a rename of the whole
+folder. Windows refuses a rename of a folder that holds a file open, and a
+running DCS server holds files of every mod it loaded. The same rename by
+hand fails too, as the user that owns the folder. It works once the
+server has stopped.<br>No setting or retry changes that, and a copy needs
+the original gone before the link can take its place, which is the same
+refusal.<br>So the agent tries the rename at once, and when Windows refuses
+it, the move is staged in `_mod-library\_state\<instance>.pending.json`.
+The folder stays where it is and keeps working.<br>The staged move runs
+right after a restart from the restart page stopped the server, at the
+start of the agent, and on **Try now** for a server stopped by hand. A move
+that is still refused stays on the list with the reason.<br>The agent does
+not ask the server whether it runs. The file system is the judge, so a
+folder that the server never loaded moves at once and nothing is staged.
+A restart takes at least a minute until the server loads mods again, and the
+move is one rename on the same volume, instant even for 8 GB, so the move
+is done long before. If it is not, it waits for the next stop.
