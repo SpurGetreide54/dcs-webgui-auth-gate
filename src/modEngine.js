@@ -19,6 +19,8 @@ const FORBIDDEN_ROOTS = ["config", "logs", LIBRARY_DIR_NAME.toLowerCase()];
 // a mod id or version id, one folder name, never starts with a dot or underscore
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const DEFAULT_ADOPT_VERSION = "1";
+// the errors windows gives for a rename of a folder that holds a file open
+const LOCK_CODES = ["EPERM", "EBUSY", "EACCES"];
 
 // section: small helpers
 
@@ -40,6 +42,12 @@ async function lstatOrNull(target) {
     if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
     throw err;
   }
+}
+
+// splits a hand-installed folder path of the form <root>/<group>/<name>, null for anything else
+function splitModRel(rel) {
+  const parts = typeof rel === "string" ? rel.split("/") : [];
+  return parts.length === 3 && LINK_ROOTS.includes(parts[0]) && parts.every(isSafeSegment) ? parts : null;
 }
 
 // the id a folder name turns into when a mod is moved into the library
@@ -84,6 +92,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
   const versionDir = (modId, version) => path.join(libraryRoot, modId, "versions", version);
   const stateFile = (instanceName) => path.join(stateDir, `${instanceName}.json`);
   const journalFile = (instanceName) => path.join(stateDir, `${instanceName}.journal.json`);
+  const pendingFile = (instanceName) => path.join(stateDir, `${instanceName}.pending.json`);
 
   // makes sure the library and its state folder exist and are real folders
   async function ensureLibrary() {
@@ -136,7 +145,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
       throw err;
     }
     for (const name of names) {
-      if (!name.endsWith(".json") || name.endsWith(".journal.json")) continue;
+      if (!name.endsWith(".json") || name.endsWith(".journal.json") || name.endsWith(".pending.json")) continue;
       const instanceName = name.slice(0, -".json".length);
       states[instanceName] = await readState(instanceName);
     }
@@ -150,6 +159,26 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
       for (const rel of [...entry.links, ...entry.copies]) owned.set(rel, modId);
     }
     return owned;
+  }
+
+  // section: moves that wait for a restart
+  // see docs/Why.md#why-does-moving-a-folder-into-the-library-wait-for-a-restart
+
+  // the moves waiting on one server, none when no file exists yet
+  async function readPending(instanceName) {
+    const data = await readJson(pendingFile(instanceName), null);
+    return data && Array.isArray(data.entries) ? data.entries : [];
+  }
+
+  // saves the moves waiting on one server, an empty list removes the file
+  async function writePending(instanceName, entries) {
+    // case: nothing waits any more
+    if (entries.length === 0) {
+      await fs.rm(pendingFile(instanceName), { force: true });
+      return;
+    }
+    await ensureLibrary();
+    await writeJsonAtomic(pendingFile(instanceName), { entries });
   }
 
   // section: the plan for one mod version
@@ -503,64 +532,140 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     if (bad) return bad;
     const state = await readState(instanceName);
     const enabled = Object.entries(state.enabled).map(([modId, entry]) => ({ modId, version: entry.version, since: entry.since }));
-    const handInstalled = await listHandInstalled(instanceDir, ownedPaths(state));
-    return { ok: true, enabled, handInstalled, changedAt: state.changedAt };
+    const pending = await readPending(instanceName);
+    // a folder that waits for a restart is listed as waiting, not as hand-installed
+    const owned = new Map([...ownedPaths(state), ...pending.map((entry) => [entry.rel, entry.modId])]);
+    const handInstalled = await listHandInstalled(instanceDir, owned);
+    return { ok: true, enabled, handInstalled, pending, changedAt: state.changedAt };
+  }
+
+  // checks one hand-installed folder and moves it into the library, then links it back
+  // shared by adopt and applyPending, answers code "locked" when a file inside is in use
+  async function moveIn({ instanceName, instanceDir, parts, id, version }) {
+    const rel = parts.join("/");
+    const state = await readState(instanceName);
+    const target = path.join(instanceDir, ...parts);
+    const stat = await lstatOrNull(target);
+    // case: nothing there, a link, or already ours
+    if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || ownedPaths(state).has(rel)) return fail("not-hand-installed", `${rel} is not a hand-installed folder.`);
+    // case: the library has this mod already, most likely the same one moved before
+    if (await lstatOrNull(modDir(id))) {
+      return fail("exists", `The library already has a mod called ${id}. If it is the same mod, a library admin can assign it to this server instead. Otherwise pick another name.`);
+    }
+    // case: this server already runs a mod of this id
+    if (state.enabled[id]) return fail("exists", `${id} is on for this server already, pick another name.`);
+
+    await ensureLibrary();
+    // what the failure paths remove, the version folder and the mod folder this call made
+    const cleanUp = async () => {
+      await fs.rm(versionDir(id, version), { recursive: true, force: true });
+      await fs.rm(modDir(id), { recursive: true, force: true });
+    };
+    const home = path.join(versionDir(id, version), parts[0], parts[1]);
+    await fs.mkdir(home, { recursive: true });
+    const moved = path.join(home, parts[2]);
+    try {
+      await fs.rename(target, moved);
+    } catch (err) {
+      await cleanUp();
+      // case: a file inside is in use, most likely by the running server
+      if (LOCK_CODES.includes(err.code)) return fail("locked", `A file in ${rel} is in use, most likely by the running server (${err.code}).`);
+      return fail("failed", `The folder could not be moved into the library: ${err.message}`);
+    }
+    try {
+      await fs.symlink(moved, target, "junction");
+    } catch (err) {
+      // case: the link failed, put the folder back where it was
+      await fs.rename(moved, target);
+      await cleanUp();
+      return fail("failed", `The folder was put back, the link could not be made: ${err.message}`);
+    }
+    const metaFile = path.join(modDir(id), "mod.json");
+    if (!(await lstatOrNull(metaFile))) await writeJsonAtomic(metaFile, { name: parts[2], created: now() });
+    state.enabled[id] = { version, links: [rel], copies: [], dirs: [], since: now() };
+    state.changedAt = now();
+    await writeState(instanceName, state);
+    return { ok: true, modId: id, version };
   }
 
   // moves a hand-installed folder into the library and links it back, so it keeps working
+  // a folder that the running server holds open is staged and moves at the next restart
   async function adopt({ instanceName, instanceDir, rel, modId, version = DEFAULT_ADOPT_VERSION }) {
     const bad = (await checkInstance(instanceDir)) || checkIds(typeof modId === "string" ? modId : "x", version);
     if (bad) return bad;
-    const parts = typeof rel === "string" ? rel.split("/") : [];
+    const parts = splitModRel(rel);
     // case: a path that is not a mod folder of the form <root>/<group>/<name>
-    if (parts.length !== 3 || !LINK_ROOTS.includes(parts[0]) || !parts.every(isSafeSegment)) {
-      return fail("bad-path", `A hand-installed mod is a folder like ${LINK_ROOTS[0]}/<group>/<name>.`);
-    }
+    if (!parts) return fail("bad-path", `A hand-installed mod is a folder like ${LINK_ROOTS[0]}/<group>/<name>.`);
     const id = modId === undefined ? idFromFolderName(parts[2]) : modId;
     if (typeof id !== "string" || !ID_RE.test(id)) return fail("bad-id", "The mod id is not valid.");
     return exclusive(async () => {
-      const state = await readState(instanceName);
-      const target = path.join(instanceDir, ...parts);
-      const stat = await lstatOrNull(target);
-      // case: nothing there, a link, or already ours
-      if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || ownedPaths(state).has(rel)) return fail("not-hand-installed", `${rel} is not a hand-installed folder.`);
-      // case: the library has this mod already, most likely the same one moved before
-      if (await lstatOrNull(modDir(id))) {
-        return fail("exists", `The library already has a mod called ${id}. If it is the same mod, a library admin can assign it to this server instead. Otherwise pick another name.`);
-      }
-      // case: this server already runs a mod of this id
-      if (state.enabled[id]) return fail("exists", `${id} is on for this server already, pick another name.`);
+      const waiting = await readPending(instanceName);
+      // case: this folder waits for a restart already
+      if (waiting.some((entry) => entry.rel === rel)) return fail("staged", `${rel} is waiting for the next restart already.`);
+      // case: another waiting folder has this name
+      if (waiting.some((entry) => entry.modId === id)) return fail("exists", `${id} is the name of a folder that waits for the next restart, pick another name.`);
+      const result = await moveIn({ instanceName, instanceDir, parts, id, version });
+      // case: moved, or refused for a reason that waiting does not fix
+      if (result.code !== "locked") return result;
+      // case: the folder is in use, it moves at the next restart
+      waiting.push({ rel, modId: id, version, at: now(), lastError: null });
+      await writePending(instanceName, waiting);
+      return { ok: true, staged: true, modId: id, version };
+    });
+  }
 
-      await ensureLibrary();
-      // what the failure paths remove, the mod folder only when this call made it
-      const modExisted = Boolean(await lstatOrNull(modDir(id)));
-      const cleanUp = async () => {
-        await fs.rm(versionDir(id, version), { recursive: true, force: true });
-        if (!modExisted) await fs.rm(modDir(id), { recursive: true, force: true });
-      };
-      const home = path.join(versionDir(id, version), parts[0], parts[1]);
-      await fs.mkdir(home, { recursive: true });
-      const moved = path.join(home, parts[2]);
-      try {
-        await fs.rename(target, moved);
-      } catch (err) {
-        await cleanUp();
-        return fail("failed", `The folder could not be moved into the library: ${err.message}`);
+  // runs the moves that wait on one server, one that is still locked keeps waiting with the reason
+  async function applyPending({ instanceName, instanceDir }) {
+    const bad = await checkInstance(instanceDir);
+    if (bad) return bad;
+    return exclusive(async () => {
+      const entries = await readPending(instanceName);
+      const done = [];
+      const waiting = [];
+      for (const entry of entries) {
+        const parts = splitModRel(entry.rel);
+        // case: the saved path is not valid, it cannot move
+        if (!parts) {
+          waiting.push({ ...entry, lastError: `${entry.rel} is not a valid folder path.` });
+          continue;
+        }
+        let result;
+        try {
+          result = await moveIn({ instanceName, instanceDir, parts, id: entry.modId, version: entry.version });
+        } catch (err) {
+          result = fail("failed", err.message);
+        }
+        // case: moved into the library
+        if (result.ok) done.push({ rel: entry.rel, modId: entry.modId });
+        // case: still locked or refused now, it waits and shows why
+        else waiting.push({ ...entry, lastError: result.error });
       }
-      try {
-        await fs.symlink(moved, target, "junction");
-      } catch (err) {
-        // case: the link failed, put the folder back where it was
-        await fs.rename(moved, target);
-        await cleanUp();
-        return fail("failed", `The folder was put back, the link could not be made: ${err.message}`);
-      }
-      const metaFile = path.join(modDir(id), "mod.json");
-      if (!(await lstatOrNull(metaFile))) await writeJsonAtomic(metaFile, { name: parts[2], created: now() });
-      state.enabled[id] = { version, links: [rel], copies: [], dirs: [], since: now() };
-      state.changedAt = now();
-      await writeState(instanceName, state);
-      return { ok: true, modId: id, version };
+      if (entries.length > 0) await writePending(instanceName, waiting);
+      return { ok: true, done, waiting };
+    });
+  }
+
+  // the instance names that have a move waiting, for the run at agent start
+  async function pendingInstances() {
+    let names;
+    try {
+      names = await fs.readdir(stateDir);
+    } catch (err) {
+      if (err.code === "ENOENT") return [];
+      throw err;
+    }
+    return names.filter((name) => name.endsWith(".pending.json")).map((name) => name.slice(0, -".pending.json".length));
+  }
+
+  // takes one waiting move off the list, the folder stays where it is
+  async function cancelPending({ instanceName, rel }) {
+    return exclusive(async () => {
+      const entries = await readPending(instanceName);
+      const entry = entries.find((item) => item.rel === rel);
+      // case: nothing waits for this folder
+      if (!entry) return fail("not-staged", `${rel} is not waiting for a restart.`);
+      await writePending(instanceName, entries.filter((item) => item !== entry));
+      return { ok: true, modId: entry.modId };
     });
   }
 
@@ -652,7 +757,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     }
   }
 
-  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, recover, openDownload };
+  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, recover, openDownload };
 }
 
 module.exports = {

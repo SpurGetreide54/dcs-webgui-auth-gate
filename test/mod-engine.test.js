@@ -1,4 +1,6 @@
 const test = require("node:test");
+const { mock } = require("node:test");
+const fsp = require("node:fs/promises");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -246,6 +248,165 @@ test("adopting refuses a bad path, a link, our own mod and an id that is taken",
   assert.match(taken.error, /already has a mod called alpha/);
   assert.equal(exists(path.join(instanceDir, "Mods", "tech", "alpha")), true, "the folder is still there");
   assert.equal(exists(path.join(root, "_mod-library", "alpha", "versions", "1")), true, "the other mod is untouched");
+});
+
+// makes the rename of one folder fail like windows does for a folder that holds an open file
+// returns an object whose locked flag turns the failure on and off, and a restore function
+function lockFolder(folder, code = "EPERM") {
+  const original = fsp.rename;
+  const lock = { locked: true };
+  mock.method(fsp, "rename", async (from, to) => {
+    if (lock.locked && path.resolve(from) === path.resolve(folder)) {
+      throw Object.assign(new Error(`${code}: operation not permitted, rename '${from}' -> '${to}'`), { code });
+    }
+    return original(from, to);
+  });
+  lock.restore = () => fsp.rename.mock.restore();
+  return lock;
+}
+
+// a hand-installed folder with one file
+function handFolder(instanceDir, rel) {
+  const folder = path.join(instanceDir, ...rel.split("/"));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "entry.lua"), "hand");
+  return folder;
+}
+
+test("a folder that the server holds open is staged, not moved, and nothing is left behind", async () => {
+  for (const code of ["EPERM", "EBUSY", "EACCES"]) {
+    const { root, instanceDir, engine, args } = setup();
+    const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+    const lock = lockFolder(folder, code);
+    try {
+      const result = await engine.adopt(args({ rel: "Mods/aircraft/BO105" }));
+      assert.deepEqual([result.ok, result.staged, result.modId, result.version], [true, true, "BO105", "1"], code);
+    } finally {
+      lock.restore();
+    }
+    assert.equal(isLink(folder), false, "the folder is still a real folder");
+    assert.equal(fs.readFileSync(path.join(folder, "entry.lua"), "utf8"), "hand");
+    assert.equal(exists(path.join(root, "_mod-library", "BO105")), false, "no half-made library mod");
+    const state = await engine.serverState(args());
+    assert.deepEqual(state.pending.map((p) => [p.rel, p.modId, p.version, p.lastError]), [["Mods/aircraft/BO105", "BO105", "1", null]]);
+    assert.deepEqual(state.handInstalled, [], "a waiting folder is not listed as hand-installed");
+    assert.deepEqual(state.enabled, []);
+  }
+});
+
+test("another rename error is a failure and stages nothing", async () => {
+  const { instanceDir, engine, args } = setup();
+  const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+  const lock = lockFolder(folder, "EXDEV");
+  try {
+    const result = await engine.adopt(args({ rel: "Mods/aircraft/BO105" }));
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "failed");
+  } finally {
+    lock.restore();
+  }
+  assert.deepEqual((await engine.serverState(args())).pending, []);
+});
+
+test("applying moves a waiting folder once the lock is gone, and again does nothing", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+  const lock = lockFolder(folder);
+  try {
+    await engine.adopt(args({ rel: "Mods/aircraft/BO105" }));
+    // case: the server still holds it
+    const still = await engine.applyPending(args());
+    assert.deepEqual([still.ok, still.done.length, still.waiting.length], [true, 0, 1]);
+    assert.match(still.waiting[0].lastError, /in use, most likely by the running server/);
+    assert.match((await engine.serverState(args())).pending[0].lastError, /in use/);
+    // case: the server is gone
+    lock.locked = false;
+    const moved = await engine.applyPending(args());
+    assert.deepEqual(moved.done, [{ rel: "Mods/aircraft/BO105", modId: "BO105" }]);
+    assert.deepEqual(moved.waiting, []);
+  } finally {
+    lock.restore();
+  }
+  assert.equal(isLink(folder), true);
+  assert.equal(fs.readFileSync(path.join(folder, "entry.lua"), "utf8"), "hand");
+  const state = await engine.serverState(args());
+  assert.deepEqual([state.pending, state.enabled.map((e) => e.modId)], [[], ["BO105"]]);
+  assert.equal(exists(path.join(root, "_mod-library", "_state", "Srv.pending.json")), false, "the waiting list file is gone");
+  const again = await engine.applyPending(args());
+  assert.deepEqual([again.ok, again.done, again.waiting], [true, [], []]);
+});
+
+test("a waiting move that cannot run keeps its entry with the reason", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+  const lock = lockFolder(folder);
+  try {
+    await engine.adopt(args({ rel: "Mods/aircraft/BO105" }));
+    lock.locked = false;
+    // case: the folder is gone by the time of the restart
+    fs.rmSync(folder, { recursive: true, force: true });
+    const gone = await engine.applyPending(args());
+    assert.equal(gone.waiting.length, 1);
+    assert.match(gone.waiting[0].lastError, /not a hand-installed folder/);
+    // case: the library got a mod of that name meanwhile
+    handFolder(instanceDir, "Mods/aircraft/BO105");
+    fs.mkdirSync(path.join(root, "_mod-library", "BO105"), { recursive: true });
+    const taken = await engine.applyPending(args());
+    assert.match(taken.waiting[0].lastError, /already has a mod called BO105/);
+    assert.equal(isLink(folder), false);
+  } finally {
+    lock.restore();
+  }
+});
+
+test("staging refuses the same folder twice and a name that waits already", async () => {
+  const { instanceDir, engine, args } = setup();
+  const one = handFolder(instanceDir, "Mods/aircraft/BO105");
+  handFolder(instanceDir, "CoreMods/aircraft/BO105");
+  const lock = lockFolder(one);
+  try {
+    assert.equal((await engine.adopt(args({ rel: "Mods/aircraft/BO105" }))).staged, true);
+    assert.equal((await engine.adopt(args({ rel: "Mods/aircraft/BO105" }))).code, "staged");
+    const sameName = await engine.adopt(args({ rel: "CoreMods/aircraft/BO105" }));
+    assert.equal(sameName.code, "exists");
+    assert.match(sameName.error, /waits for the next restart/);
+  } finally {
+    lock.restore();
+  }
+  assert.equal((await engine.serverState(args())).pending.length, 1);
+});
+
+test("cancelling takes the move off the list and leaves the folder alone", async () => {
+  const { instanceDir, engine, args } = setup();
+  const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+  const lock = lockFolder(folder);
+  try {
+    await engine.adopt(args({ rel: "Mods/aircraft/BO105" }));
+  } finally {
+    lock.restore();
+  }
+  assert.equal((await engine.cancelPending(args({ rel: "Mods/aircraft/Other" }))).code, "not-staged");
+  const cancelled = await engine.cancelPending(args({ rel: "Mods/aircraft/BO105" }));
+  assert.deepEqual([cancelled.ok, cancelled.modId], [true, "BO105"]);
+  const state = await engine.serverState(args());
+  assert.deepEqual(state.pending, []);
+  assert.deepEqual(state.handInstalled.map((h) => h.rel), ["Mods/aircraft/BO105"], "it is a hand-installed folder again");
+  assert.equal(isLink(folder), false);
+});
+
+test("the waiting list survives a new engine and is not read as the state of a server", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+  const lock = lockFolder(folder);
+  try {
+    await engine.adopt(args({ rel: "Mods/aircraft/BO105" }));
+  } finally {
+    lock.restore();
+  }
+  const fresh = createModEngine({ savedGamesRoot: root });
+  assert.equal((await fresh.serverState(args())).pending.length, 1);
+  // the library listing reads every state file, a waiting list must not show up there
+  assert.deepEqual((await fresh.listLibrary()).mods, []);
 });
 
 test("deleting is refused while a server has the version on", async () => {
