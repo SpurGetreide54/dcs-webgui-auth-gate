@@ -184,6 +184,20 @@ function register(app, { requireServerAccess }) {
     res.redirect("/admin/mods");
   }));
 
+  // sets the display name of a mod, the id stays
+  app.post("/admin/mods/:modId/rename", libraryGuard, form, asyncHandler(async (req, res) => {
+    const modId = req.params.modId;
+    if (!isId(modId)) return res.status(400).send("Invalid mod id.");
+    const result = await modsClient.renameMod(modId, (req.body || {}).name, req.admin.username);
+    if (result.ok) {
+      console.log(`mods: ${req.admin.username} renamed ${modId}`);
+      flash.setFlash(res, { notice: `${modId} is now called ${result.data.name}.` });
+    } else {
+      flash.setFlash(res, { error: result.error });
+    }
+    res.redirect("/admin/mods");
+  }));
+
   // saves which servers may use a mod, switching it off where it loses access
   app.post("/admin/mods/:modId/assign", libraryGuard, form, asyncHandler(async (req, res) => {
     const modId = req.params.modId;

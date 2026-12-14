@@ -311,6 +311,20 @@ test("the pending routes need the mods permission of that server", async () => {
   }
 });
 
+test("the library page renames a mod and keeps its id, and only the library permission may", async () => {
+  const lib = makeAdmin("rename-lib", { library: true });
+  const plain = makeAdmin("rename-plain");
+  addVersion("renmod", "1", { "Mods/tech/Ren/a.lua": "a" });
+  assert.match(await (await get("/admin/mods", lib.cookie)).text(), /action="\/admin\/mods\/renmod\/rename"/);
+  const out = await postForm("/admin/mods/renmod/rename", { name: "A <b>fine</b> name" }, lib.cookie);
+  assert.match(out.text, /renmod is now called A &lt;b&gt;fine&lt;\/b&gt; name/);
+  assert.doesNotMatch(out.text, /<b>fine<\/b>/);
+  assert.match(out.text, /<span class="hint">renmod<\/span>/, "the id is unchanged");
+  assert.match((await postForm("/admin/mods/renmod/rename", { name: "" }, lib.cookie)).text, /needs 1 to 100 characters/);
+  assert.equal((await postForm("/admin/mods/renmod/rename", { name: "x" }, plain.cookie)).res.status, 403);
+  assert.equal((await postForm("/admin/mods/..%2Fx/rename", { name: "x" }, lib.cookie)).res.status, 400);
+});
+
 test("a bad id or path in a form is refused before the agent is asked", async () => {
   const holder = makeAdmin("bad-holder");
   serversDb.setPermission(holder.id, serverId("one"), "mods", true);

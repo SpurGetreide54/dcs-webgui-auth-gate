@@ -50,6 +50,10 @@ function modLibraryPage({ admin, library, downloads = false, problem, servers, a
       const anyOn = mod.versions.some((v) => v.enabledOn.length);
       return `<section class="mod-card">
   <h2>${escapeHtml(mod.name)} <span class="hint">${escapeHtml(mod.id)}</span></h2>
+  <form method="post" action="/admin/mods/${modUrl}/rename" class="inline-form">
+    <input type="text" name="name" value="${escapeHtml(mod.name)}" maxlength="100" aria-label="Name of ${escapeHtml(mod.id)}">
+    <button type="submit">Rename</button>
+  </form>
   <table>
     <thead><tr><th>Version</th><th>On for</th><th></th></tr></thead>
     <tbody>${versionRows || '<tr><td colspan="3">No version.</td></tr>'}</tbody>
