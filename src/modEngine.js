@@ -475,6 +475,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
   // the mod folders of one version, as <root>/<group>/<name>, found two levels down without reading deeper
   async function listOwnFolders(versionPath) {
     const found = [];
+    // the plain subfolders of one folder, none when it is missing
     const folderNames = async (dir) => {
       try {
         return (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name);
