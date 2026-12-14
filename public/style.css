@@ -217,6 +217,8 @@ th { background: var(--bg-panel-alt); color: var(--text-muted); font-weight: nor
 tr:last-child td { border-bottom: none; }
 
 .error { color: var(--accent-red); }
+/* a mod change that a running server has not loaded yet */
+.restart-needed { border-left: 3px solid var(--accent-yellow); padding: 0.25rem 0.75rem; }
 .error::before { content: "⚠ "; }
 
 .diag-all-clear { color: var(--accent-green); font-size: 1.5rem; }

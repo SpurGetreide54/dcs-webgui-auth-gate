@@ -246,8 +246,10 @@ function register(app, { requireServerAccess }) {
       handInstalled = state.data.handInstalled.map((h) => ({ ...h, suggestedId: idFromFolderName(h.name) }));
     }
     const canRestart = serversDb.hasPermission(req.admin.id, req.dcsServer.id, "restart");
-    // the state line is only worth an agent call for someone who may restart
-    const serverState = canRestart ? (await serverStatus.fetchServerStatuses([req.dcsServer]))[req.dcsServer.slug] : null;
+    // the state also tells whether a change came after the server started
+    const serverState = (await serverStatus.fetchServerStatuses([req.dcsServer]))[req.dcsServer.slug];
+    // case: a mod change newer than the running process, the change is not loaded yet
+    const restartNeeded = !problem && typeof serverState.startedAt === "number" && typeof state.data.changedAt === "number" && state.data.changedAt > serverState.startedAt;
     res.send(
       modViews.serverModsPage({
         admin: req.admin,
@@ -256,7 +258,8 @@ function register(app, { requireServerAccess }) {
         missing,
         handInstalled,
         canRestart,
-        serverState,
+        restartNeeded,
+        serverState: canRestart ? serverState : null,
         problem,
         ...flash.readFlash(req, res),
       })

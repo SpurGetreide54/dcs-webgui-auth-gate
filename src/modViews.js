@@ -85,7 +85,7 @@ ${body}`,
 
 // the mods of one server: assigned ones with their switch, and folders put there by hand
 // mods are the assigned library mods with .on set to the running version or null
-function serverModsPage({ admin, server, mods, missing, handInstalled, canRestart = false, serverState = null, problem, error, notice }) {
+function serverModsPage({ admin, server, mods, missing, handInstalled, canRestart = false, restartNeeded = false, serverState = null, problem, error, notice }) {
   const libraryLink = admin.can_manage_mod_library ? ' <a href="/admin/mods">Open the mod library</a> to assign mods to servers.' : "";
   const slug = encodeURIComponent(server.slug);
 
@@ -158,6 +158,7 @@ ${
     `Mods — ${server.name}`,
     `${flashLines({ error, notice })}
 <p class="hint">${escapeHtml(CODE_WARNING)} A change applies to the files at once and reaches the running server after its next restart.</p>
+${restartNeeded ? '<p class="notice restart-needed"><strong>A mod change is waiting for a restart.</strong> The server started before the last change, so it still runs the old mods.</p>' : ""}
 <div class="mods-header">
   ${serverStateLine(serverState)}
   ${

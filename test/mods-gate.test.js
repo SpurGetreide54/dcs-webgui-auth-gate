@@ -267,3 +267,30 @@ test("the mods page offers a restart button only to someone who may restart, and
   const restartPage = await (await get("/s/one/restart", both.cookie)).text();
   assert.match(restartPage, /class="state-line"/);
 });
+
+test("the mods page says a change waits for a restart only when the server started before it", async () => {
+  const lib = makeAdmin("restart-lib", { library: true });
+  const holder = makeAdmin("restart-holder");
+  serversDb.setPermission(holder.id, serverId("two"), "mods", true);
+  addVersion("restartmod", "1", { "Mods/tech/Restart/a.lua": "one" });
+  await postForm("/admin/mods/restartmod/assign", { server: String(serverId("two")) }, lib.cookie);
+  const enabled = await postForm("/s/two/mods/enable", { mod_id: "restartmod", version: "1" }, holder.cookie);
+  assert.doesNotMatch(enabled.text, /not assigned/);
+
+  const agentApp = require("../src/agent");
+  const original = agentApp.locals.statusManager;
+  const statusOf = (startedAt) => ({ statuses: async () => ({ Inst_Two: { state: "running", color: "green", text: "Running", players: 0, maxPlayers: 8, startedAt } }) });
+  try {
+    // case: the process started before the change, a restart is needed
+    agentApp.locals.statusManager = statusOf(Date.now() - 60000);
+    assert.match(await (await get("/s/two/mods", holder.cookie)).text(), /waiting for a restart/);
+    // case: the process started after the change
+    agentApp.locals.statusManager = statusOf(Date.now() + 60000);
+    assert.doesNotMatch(await (await get("/s/two/mods", holder.cookie)).text(), /waiting for a restart/);
+    // case: no process, the change loads at the next start
+    agentApp.locals.statusManager = statusOf(null);
+    assert.doesNotMatch(await (await get("/s/two/mods", holder.cookie)).text(), /waiting for a restart/);
+  } finally {
+    agentApp.locals.statusManager = original;
+  }
+});
