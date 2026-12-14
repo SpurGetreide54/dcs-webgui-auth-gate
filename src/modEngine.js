@@ -75,6 +75,8 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
   const stateDir = path.join(libraryRoot, STATE_DIR_NAME);
   // one change at a time, a second one is refused
   let busy = false;
+  // the versions a download holds open, "<mod>/<version>" with the number of downloads
+  const downloading = new Map();
 
   // section: paths
 
@@ -443,6 +445,9 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
         .map(([instanceName]) => instanceName);
       // case: a server runs it
       if (users.length) return fail("in-use", `${modId} is on for ${users.join(", ")}. Switch it off there first.`);
+      // case: a download reads it, a delete half way through would cut the zip
+      const held = [...downloading.keys()].some((key) => (version === undefined ? key.startsWith(`${modId}/`) : key === `${modId}/${version}`));
+      if (held) return fail("busy", "A download of this mod is running. Try again when it is done.");
       const dir = version === undefined ? modDir(modId) : versionDir(modId, version);
       const stat = await lstatOrNull(dir);
       if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return fail("not-found", "Nothing to delete.");
@@ -593,7 +598,61 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     return undone;
   }
 
-  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, recover };
+  // section: downloading a version
+
+  // lists the files of one version for a zip and holds the version until release() is called
+  // answers { ok, files: [{ name, abs }], release }, name is the path inside the zip
+  async function openDownload({ modId, version }) {
+    const bad = checkIds(modId, version);
+    if (bad) return bad;
+    if (version === undefined) return fail("bad-id", "The version is not valid.");
+    // the hold comes first, so a delete cannot slip in between the look and the read
+    const key = `${modId}/${version}`;
+    downloading.set(key, (downloading.get(key) || 0) + 1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const left = (downloading.get(key) || 1) - 1;
+      if (left > 0) downloading.set(key, left);
+      else downloading.delete(key);
+    };
+    try {
+      const dir = versionDir(modId, version);
+      const stat = await lstatOrNull(dir);
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) {
+        release();
+        return fail("no-version", "That version is not in the library.");
+      }
+      const files = [];
+      // reads one folder level, rel is the path inside the version
+      async function walk(rel) {
+        const entries = await fs.readdir(path.join(dir, ...(rel === "" ? [] : rel.split("/"))), { withFileTypes: true });
+        for (const entry of entries) {
+          const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+          // case: a link, never followed
+          if (entry.isSymbolicLink()) throw new Error(`The version holds a link at ${childRel}.`);
+          // case: a folder, look inside
+          if (entry.isDirectory()) await walk(childRel);
+          // case: a plain file
+          else if (entry.isFile()) files.push({ name: childRel, abs: path.join(dir, ...childRel.split("/")) });
+          else throw new Error(`The version holds something that is not a file or folder at ${childRel}.`);
+        }
+      }
+      await walk("");
+      // case: nothing to put in a zip
+      if (files.length === 0) {
+        release();
+        return fail("empty-version", "That version holds no file.");
+      }
+      return { ok: true, files, release };
+    } catch (err) {
+      release();
+      return fail("bad-version", err.message);
+    }
+  }
+
+  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, recover, openDownload };
 }
 
 module.exports = {

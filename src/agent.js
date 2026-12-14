@@ -553,6 +553,30 @@ app.get("/admin/mods/library", checkToken, asyncHandler(async (req, res) => {
   res.json(await req.app.locals.modEngine.listLibrary());
 }));
 
+// streams one library version as a zip, paths inside the zip start at the instance folder
+app.get("/admin/mods/library/:modId/:version/download", checkToken, asyncHandler(async (req, res) => {
+  const { modId, version } = req.params;
+  const opened = await req.app.locals.modEngine.openDownload({ modId, version });
+  if (!opened.ok) return sendModResult(res, opened);
+  const who = cleanRequestedBy(req.query.requestedBy);
+  console.log(`mods: download of ${modId} version ${version} started, asked by ${who}`);
+  res.set("Content-Disposition", contentDispositionValue(`${modId}-${version}.zip`));
+  res.set("Content-Type", "application/zip");
+  // mods are mostly packed already, so the zip only stores
+  const archive = new ZipArchive({ zlib: { level: 0 } });
+  // a failure after the first byte can only reset the connection, so the browser never sees a clean but cut zip
+  const done = pipeline(archive, res)
+    .then(() => console.log(`mods: download of ${modId} version ${version} finished`))
+    .catch((err) => {
+      console.warn(`mods: download of ${modId} version ${version} stopped: ${err.message}`);
+      res.destroy(err);
+    })
+    .finally(opened.release);
+  for (const file of opened.files) archive.file(file.abs, { name: file.name });
+  archive.finalize();
+  await done;
+}));
+
 app.delete("/admin/mods/library/:modId/:version?", checkToken, asyncHandler(async (req, res) => {
   const result = await req.app.locals.modEngine.deleteFromLibrary({ modId: req.params.modId, version: req.params.version });
   if (result.ok) console.log(`mods: deleted ${req.params.modId}${req.params.version ? ` version ${req.params.version}` : ""} from the library`);
