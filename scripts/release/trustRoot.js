@@ -6,16 +6,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { PRIMARY_PUBLIC_KEY_PEM } = require("../../src/keyRotationConstants");
 
-// the durable append-only rotation log rotate-key.js writes to,
-// same path it uses
-const KEY_ROTATION_HISTORY_PATH = path.join(__dirname, "..", "..", "local-only", "keys", "key-rotation-history.json");
+// the project root the history is read from unless a caller names another
+const DEFAULT_ROOT = path.join(__dirname, "..", "..");
+
+// the durable append-only rotation log rotate-key.js writes to, under a
+// project root, the same path it uses
+function historyPath(rootDir) {
+  return path.join(rootDir, "local-only", "keys", "key-rotation-history.json");
+}
 
 // the public key this release's signature must match: the newest
-// primary rotation ever recorded, or the original hardcoded key if
-// primary has never been rotated
-function resolveTrustRootPem() {
-  if (fs.existsSync(KEY_ROTATION_HISTORY_PATH)) {
-    const history = JSON.parse(fs.readFileSync(KEY_ROTATION_HISTORY_PATH, "utf8"));
+// primary rotation ever recorded under the root, or the original
+// hardcoded key if primary has never been rotated
+function resolveTrustRootPem(rootDir = DEFAULT_ROOT) {
+  const file = historyPath(rootDir);
+  if (fs.existsSync(file)) {
+    const history = JSON.parse(fs.readFileSync(file, "utf8"));
     const newestPrimaryRotation = history.filter((record) => record.rotated_slot === "primary").at(-1);
     if (newestPrimaryRotation) return newestPrimaryRotation.new_public_key_pem;
   }

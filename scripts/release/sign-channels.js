@@ -7,7 +7,7 @@
 //   node scripts/release/sign-channels.js --key local-only/keys/key-rotation-primary.pem \
 //     --set alpha=1.6.1-alpha
 //   node scripts/release/sign-channels.js --key ... --promote 1.6.1-alpha --to beta
-//     [--out <path>] [--root <dir>] [--allow-legacy-key]
+//     [--out <path>] [--root <dir>]
 //
 // the new record starts from the last one written to --out, keeps the
 // tiers it does not change and raises sequence by one
@@ -26,7 +26,7 @@ const DEFAULT_ROOT = path.join(__dirname, "..", "..");
 
 // turns the cli's --flags into a plain args object, with required-field checks
 function parseArgs(argv) {
-  const args = { sets: [], allowLegacyKey: false };
+  const args = { sets: [] };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     switch (flag) {
@@ -51,9 +51,6 @@ function parseArgs(argv) {
         break;
       case "--root":
         args.root = argv[++i];
-        break;
-      case "--allow-legacy-key":
-        args.allowLegacyKey = true;
         break;
       default:
         throw new Error(`Unknown argument: ${flag}`);
@@ -110,11 +107,9 @@ function main(argv) {
 
   const privateKey = crypto.createPrivateKey(fs.readFileSync(args.keyPath, "utf8"));
   // case: refuse a key no install trusts, same guard as sign-updates.js
-  if (!args.allowLegacyKey) {
-    const keyPublicPem = crypto.createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
-    if (keyPublicPem !== resolveTrustRootPem()) {
-      throw new Error(`${args.keyPath}'s public half does not match the current trust root.`);
-    }
+  const keyPublicPem = crypto.createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
+  if (keyPublicPem !== resolveTrustRootPem(root)) {
+    throw new Error(`${args.keyPath}'s public half does not match the current trust root.`);
   }
   for (const { tier, version } of args.sets) {
     if (!hasBuiltRelease(root, version)) {

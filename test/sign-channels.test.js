@@ -23,9 +23,18 @@ function makeRoot(versions) {
   return { root, keyPath, outPath: path.join(root, "out", "channels.json") };
 }
 
-// runs the script, with --allow-legacy-key since the scratch key is not the trust root
+// names the scratch key as the primary of the root, so the trust-root check accepts it
+function trustScratchKey(setup) {
+  const keysDir = path.join(setup.root, "local-only", "keys");
+  fs.mkdirSync(keysDir, { recursive: true });
+  const record = { rotated_slot: "primary", new_public_key_pem: publicKey.export({ type: "spki", format: "pem" }).toString() };
+  fs.writeFileSync(path.join(keysDir, "key-rotation-history.json"), JSON.stringify([record]));
+}
+
+// runs the script against a root whose key history trusts the scratch key
 function run(setup, ...extra) {
-  return spawnSync(process.execPath, [SCRIPT, "--key", setup.keyPath, "--root", setup.root, "--out", setup.outPath, "--allow-legacy-key", ...extra], {
+  trustScratchKey(setup);
+  return spawnSync(process.execPath, [SCRIPT, "--key", setup.keyPath, "--root", setup.root, "--out", setup.outPath, ...extra], {
     encoding: "utf8",
   });
 }
@@ -90,11 +99,18 @@ test("an unknown tier, a bad version and a half promote are refused", () => {
   assert.match(run(setup).stderr, /at least one --set/);
 });
 
-test("a key that is not the trust root is refused without --allow-legacy-key", () => {
+test("a key that is not the trust root is refused", () => {
   const setup = makeRoot(["1.6.1-alpha"]);
   const result = spawnSync(process.execPath, [SCRIPT, "--key", setup.keyPath, "--root", setup.root, "--out", setup.outPath, "--set", "alpha=1.6.1-alpha"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /does not match the current trust root/);
+});
+
+test("the old --allow-legacy-key flag is gone", () => {
+  const setup = makeRoot(["1.6.1-alpha"]);
+  const result = spawnSync(process.execPath, [SCRIPT, "--key", setup.keyPath, "--root", setup.root, "--out", setup.outPath, "--set", "alpha=1.6.1-alpha", "--allow-legacy-key"], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unknown argument: --allow-legacy-key/);
 });
 
 test("a current release folder with the right version counts as built", () => {
