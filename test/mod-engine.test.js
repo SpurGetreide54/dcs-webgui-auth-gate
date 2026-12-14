@@ -288,7 +288,7 @@ test("a folder that the server holds open is staged, not moved, and nothing is l
     assert.equal(fs.readFileSync(path.join(folder, "entry.lua"), "utf8"), "hand");
     assert.equal(exists(path.join(root, "_mod-library", "BO105")), false, "no half-made library mod");
     const state = await engine.serverState(args());
-    assert.deepEqual(state.pending.map((p) => [p.rel, p.modId, p.version, p.lastError]), [["Mods/aircraft/BO105", "BO105", "1", null]]);
+    assert.deepEqual(state.pending.map((p) => [p.rels, p.modId, p.version, p.lastError]), [[["Mods/aircraft/BO105"], "BO105", "1", null]]);
     assert.deepEqual(state.handInstalled, [], "a waiting folder is not listed as hand-installed");
     assert.deepEqual(state.enabled, []);
   }
@@ -322,7 +322,7 @@ test("applying moves a waiting folder once the lock is gone, and again does noth
     // case: the server is gone
     lock.locked = false;
     const moved = await engine.applyPending(args());
-    assert.deepEqual(moved.done, [{ rel: "Mods/aircraft/BO105", modId: "BO105" }]);
+    assert.deepEqual(moved.done, [{ rels: ["Mods/aircraft/BO105"], modId: "BO105" }]);
     assert.deepEqual(moved.waiting, []);
   } finally {
     lock.restore();
@@ -505,4 +505,104 @@ test("renaming refuses an empty, a long or a control-character name, a bad id an
   assert.equal((await engine.renameMod({ modId: "../x", name: "ok" })).code, "bad-id");
   assert.equal((await engine.renameMod({ modId: "ghost", name: "ok" })).code, "not-found");
   assert.equal((await engine.renameMod({ modId: "alpha", name: "x".repeat(100) })).ok, true);
+});
+
+// two hand-installed folders of one mod, one under Mods and one under CoreMods
+function bo105(instanceDir) {
+  const mods = handFolder(instanceDir, "Mods/aircraft/BO105");
+  const core = handFolder(instanceDir, "CoreMods/aircraft/BO105");
+  fs.writeFileSync(path.join(core, "core.lua"), "core");
+  return { mods, core };
+}
+
+test("several folders move into the library as one mod with one version and one link each", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  const { mods, core } = bo105(instanceDir);
+  const result = await engine.adopt(args({ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }));
+  assert.deepEqual([result.ok, result.modId, result.version], [true, "BO105", "1"]);
+  assert.equal(isLink(mods) && isLink(core), true);
+  assert.equal(fs.readFileSync(path.join(core, "core.lua"), "utf8"), "core");
+  const library = await engine.listLibrary();
+  assert.deepEqual(library.mods.map((m) => [m.id, m.versions.map((v) => v.id)]), [["BO105", ["1"]]]);
+  assert.equal(exists(path.join(root, "_mod-library", "BO105", "versions", "1", "Mods", "aircraft", "BO105", "entry.lua")), true);
+  assert.equal(exists(path.join(root, "_mod-library", "BO105", "versions", "1", "CoreMods", "aircraft", "BO105", "core.lua")), true);
+  assert.deepEqual((await engine.serverState(args())).handInstalled, []);
+  // one switch off takes both links, one switch on makes both again
+  assert.equal((await engine.disable(args({ modId: "BO105" }))).ok, true);
+  assert.equal(exists(mods) || exists(core), false);
+  assert.equal((await engine.enable(args({ modId: "BO105", version: "1" }))).links, 2);
+  assert.equal(isLink(mods) && isLink(core), true);
+});
+
+test("a rename that fails on the second folder puts the first back", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  const { mods, core } = bo105(instanceDir);
+  const lock = lockFolder(core, "EXDEV");
+  try {
+    const result = await engine.adopt(args({ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }));
+    assert.equal(result.code, "failed");
+  } finally {
+    lock.restore();
+  }
+  assert.equal(isLink(mods), false);
+  assert.equal(fs.readFileSync(path.join(mods, "entry.lua"), "utf8"), "hand");
+  assert.equal(fs.readFileSync(path.join(core, "core.lua"), "utf8"), "core");
+  assert.equal(exists(path.join(root, "_mod-library", "BO105")), false, "no half-made mod");
+  assert.deepEqual((await engine.serverState(args())).pending, []);
+});
+
+test("a lock on one of several folders stages the whole move, and applying moves all of them", async () => {
+  const { instanceDir, engine, args } = setup();
+  const { mods, core } = bo105(instanceDir);
+  const lock = lockFolder(core);
+  try {
+    const result = await engine.adopt(args({ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }));
+    assert.deepEqual([result.ok, result.staged], [true, true]);
+    assert.equal(isLink(mods), false, "the first folder was put back before it was staged");
+    const state = await engine.serverState(args());
+    assert.deepEqual(state.pending.map((p) => p.rels), [["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"]]);
+    assert.deepEqual(state.handInstalled, []);
+    lock.locked = false;
+    const moved = await engine.applyPending(args());
+    assert.deepEqual(moved.done, [{ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }]);
+  } finally {
+    lock.restore();
+  }
+  assert.equal(isLink(mods) && isLink(core), true);
+});
+
+test("a staged entry with the old rel key still reads and applies", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  const folder = handFolder(instanceDir, "Mods/aircraft/BO105");
+  fs.mkdirSync(path.join(root, "_mod-library", "_state"), { recursive: true });
+  fs.writeFileSync(path.join(root, "_mod-library", "_state", "Srv.pending.json"), JSON.stringify({ entries: [{ rel: "Mods/aircraft/BO105", modId: "BO105", version: "1", at: 1, lastError: null }] }));
+  assert.deepEqual((await engine.serverState(args())).pending.map((p) => p.rels), [["Mods/aircraft/BO105"]]);
+  assert.equal((await engine.applyPending(args())).done.length, 1);
+  assert.equal(isLink(folder), true);
+});
+
+test("cancelling by one folder of a waiting move takes the whole move", async () => {
+  const { instanceDir, engine, args } = setup();
+  const { core } = bo105(instanceDir);
+  const lock = lockFolder(core);
+  try {
+    await engine.adopt(args({ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }));
+  } finally {
+    lock.restore();
+  }
+  const cancelled = await engine.cancelPending(args({ rel: "CoreMods/aircraft/BO105" }));
+  assert.deepEqual([cancelled.ok, cancelled.modId], [true, "BO105"]);
+  const state = await engine.serverState(args());
+  assert.deepEqual(state.pending, []);
+  assert.deepEqual(state.handInstalled.map((h) => h.rel).sort(), ["CoreMods/aircraft/BO105", "Mods/aircraft/BO105"]);
+});
+
+test("a list of folders is refused when it is empty, too long, listed twice or holds a bad path or a missing folder", async () => {
+  const { instanceDir, engine, args } = setup();
+  handFolder(instanceDir, "Mods/aircraft/BO105");
+  for (const rels of [[], ["Mods/aircraft/BO105", "Config/x/y"], ["Mods/aircraft/BO105", "mods/AIRCRAFT/bo105"], Array.from({ length: 11 }, (_, i) => `Mods/a/F${i}`), "Mods/aircraft/BO105"]) {
+    assert.equal((await engine.adopt(args({ rels }))).code, "bad-path", JSON.stringify(rels));
+  }
+  assert.equal((await engine.adopt(args({ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }))).code, "not-hand-installed");
+  assert.equal(isLink(path.join(instanceDir, "Mods", "aircraft", "BO105")), false, "nothing moved");
 });

@@ -22,6 +22,11 @@ function isId(value) {
   return typeof value === "string" && ID_RE.test(value);
 }
 
+// how many folders a list of staged moves holds
+function folderCount(moves) {
+  return moves.reduce((total, move) => total + move.rels.length, 0);
+}
+
 // the form value `server` as a list of numbers, whether one or many were sent
 function serverIdsFrom(body) {
   const raw = body && body.server !== undefined ? [].concat(body.server) : [];
@@ -374,22 +379,25 @@ function register(app, { requireServerAccess }) {
     res.redirect(modsUrl(req));
   }));
 
-  // moves a hand-installed folder into the library and assigns it to this server
+  // moves one or several hand-installed folders into the library as one mod and assigns it to this server
   app.post("/s/:slug/mods/adopt", serverGuard, form, asyncHandler(async (req, res) => {
     const { rel, mod_id: modId } = req.body || {};
-    if (typeof rel !== "string" || (modId !== undefined && modId !== "" && !isId(modId))) {
+    // one folder arrives as text, several ticked ones as a list
+    const rels = rel === undefined ? [] : [].concat(rel);
+    if (rels.length === 0 || !rels.every((r) => typeof r === "string") || (modId !== undefined && modId !== "" && !isId(modId))) {
       flash.setFlash(res, { error: "The folder or the name is not valid." });
       return res.redirect(modsUrl(req));
     }
-    const result = await modsClient.adopt(req.dcsServer.instance_name, rel, modId, req.admin.username);
+    const named = rels.join(", ");
+    const result = await modsClient.adopt(req.dcsServer.instance_name, rels, modId, req.admin.username);
     // case: the server holds the folder, it moves at the next restart
     if (result.ok && result.data.staged) {
       modsDb.setAssigned(req.dcsServer.id, result.data.modId, true);
-      flash.setFlash(res, { notice: `${rel} is in use by the running server. It moves into the library as ${result.data.modId} at the next restart, or press Try now when the server is stopped.` });
+      flash.setFlash(res, { notice: `${named} is in use by the running server. It moves into the library as ${result.data.modId} at the next restart, or press Try now when the server is stopped.` });
     // case: the folder moved
     } else if (result.ok) {
       modsDb.setAssigned(req.dcsServer.id, result.data.modId, true);
-      flash.setFlash(res, { notice: `${rel} is in the library as ${result.data.modId} and still on for this server.` });
+      flash.setFlash(res, { notice: `${named} is in the library as ${result.data.modId} and still on for this server.` });
     } else {
       flash.setFlash(res, { error: result.error });
     }
@@ -403,8 +411,8 @@ function register(app, { requireServerAccess }) {
     if (!result.ok) flash.setFlash(res, { error: result.error });
     // case: some moved, some may still wait
     else if (result.data.done.length) {
-      const left = result.data.waiting.length;
-      flash.setFlash(res, { notice: `${result.data.done.length} folder(s) moved into the library.${left ? ` ${left} still wait.` : ""}` });
+      const left = folderCount(result.data.waiting);
+      flash.setFlash(res, { notice: `${folderCount(result.data.done)} folder(s) moved into the library.${left ? ` ${left} still wait.` : ""}` });
     // case: nothing moved, the server still holds the folders
     } else if (result.data.waiting.length) {
       flash.setFlash(res, { error: "Nothing moved. The server still holds the folders, stop it first." });

@@ -145,7 +145,7 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, pending =
   const handRows = handInstalled
     .map(
       (h) => `<tr>
-        <td>${escapeHtml(h.rel)}</td>
+        <td>${handInstalled.length > 1 ? `<input type="checkbox" name="rel" value="${escapeHtml(h.rel)}" form="adopt-several" aria-label="Tick ${escapeHtml(h.rel)} for one move"> ` : ""}${escapeHtml(h.rel)}</td>
         <td><form method="post" action="/s/${slug}/mods/adopt" class="inline-form">
           <input type="hidden" name="rel" value="${escapeHtml(h.rel)}">
           <input type="text" name="mod_id" value="${escapeHtml(h.suggestedId)}" maxlength="64" aria-label="Library name for ${escapeHtml(h.rel)}">
@@ -159,11 +159,11 @@ function serverModsPage({ admin, server, mods, missing, handInstalled, pending =
   const pendingRows = pending
     .map(
       (p) => `<tr>
-        <td>${escapeHtml(p.rel)}</td>
+        <td>${p.rels.map(escapeHtml).join("<br>")}</td>
         <td>${escapeHtml(p.modId)}</td>
         <td>${p.lastError ? `Waiting. Last try: ${escapeHtml(p.lastError)}` : "Waiting for the next restart"}</td>
         <td><form method="post" action="/s/${slug}/mods/pending/cancel" class="inline-form">
-          <input type="hidden" name="rel" value="${escapeHtml(p.rel)}">
+          <input type="hidden" name="rel" value="${escapeHtml(p.rels[0])}">
           <button type="submit">Cancel</button>
         </form></td>
       </tr>`
@@ -180,7 +180,15 @@ ${
   handInstalled.length
     ? `<h2>Installed by hand</h2>
 <p class="hint">These folders were put on the server directly. Moving one into the library keeps it working and lets you switch it off and on. A folder that the running server has open cannot move at once, it waits for the next restart.</p>
-<table><thead><tr><th>Folder</th><th></th></tr></thead><tbody>${handRows}</tbody></table>`
+<table><thead><tr><th>Folder</th><th></th></tr></thead><tbody>${handRows}</tbody></table>${
+        handInstalled.length > 1
+          ? `<form id="adopt-several" method="post" action="/s/${slug}/mods/adopt" class="inline-form">
+  <span class="hint">One mod can sit in several folders, such as one under Mods and one under CoreMods. Tick them above and move them as one mod.</span>
+  <input type="text" name="mod_id" maxlength="64" placeholder="Library name, optional" aria-label="Library name for the ticked folders">
+  <button type="submit">Move the ticked folders into the library as one mod</button>
+</form>`
+          : ""
+      }`
     : ""
 }${
   pending.length

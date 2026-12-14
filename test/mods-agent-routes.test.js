@@ -127,7 +127,7 @@ test("a folder the server holds is staged, applied later, and cancelled through 
     assert.deepEqual([staged.staged, staged.modId], [true, "BO105"]);
     assert.equal(fs.lstatSync(folder).isSymbolicLink(), false);
     let state = await (await call("GET", "/admin/mods/server/Srv")).json();
-    assert.deepEqual(state.pending.map((p) => p.rel), ["Mods/aircraft/BO105"]);
+    assert.deepEqual(state.pending.map((p) => p.rels), [["Mods/aircraft/BO105"]]);
     assert.deepEqual(state.handInstalled, []);
     // case: still held, applying keeps it waiting with the reason
     res = await call("POST", "/admin/mods/server/Srv/pending/apply", { requestedBy: "tester" });
@@ -184,4 +184,17 @@ test("the rename route needs the token, sets the name and answers 400 and 404 fo
   assert.equal(mods.find((m) => m.id === "alpharen").name, "Alpha Renamed");
   assert.equal((await call("POST", "/admin/mods/library/alpharen/rename", { name: "" })).status, 400);
   assert.equal((await call("POST", "/admin/mods/library/ghostmod/rename", { name: "x" })).status, 404);
+});
+
+test("the adopt route takes a list of folders and moves them as one mod", async () => {
+  for (const rel of ["Mods/aircraft/Multi", "CoreMods/aircraft/Multi"]) {
+    fs.mkdirSync(path.join(root, "Srv", ...rel.split("/")), { recursive: true });
+    fs.writeFileSync(path.join(root, "Srv", ...rel.split("/"), "x.lua"), rel);
+  }
+  const res = await call("POST", "/admin/mods/server/Srv/adopt", { rels: ["Mods/aircraft/Multi", "CoreMods/aircraft/Multi"], modId: "Multi" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).modId, "Multi");
+  for (const rel of ["Mods/aircraft/Multi", "CoreMods/aircraft/Multi"]) assert.equal(fs.lstatSync(path.join(root, "Srv", ...rel.split("/"))).isSymbolicLink(), true);
+  assert.equal(fs.existsSync(path.join(root, "_mod-library", "Multi", "versions", "1", "CoreMods", "aircraft", "Multi", "x.lua")), true);
+  assert.equal((await call("POST", "/admin/mods/server/Srv/adopt", { rels: [] })).status, 400);
 });

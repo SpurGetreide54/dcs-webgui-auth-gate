@@ -38,7 +38,7 @@ const listLibrary = () => call("GET", "/admin/mods/library");
 const serverState = (instance) => call("GET", `/admin/mods/server/${enc(instance)}`);
 const enable = (instance, modId, version, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/enable`, { modId, version, requestedBy });
 const disable = (instance, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/disable`, { modId, requestedBy });
-const adopt = (instance, rel, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/adopt`, { rel, modId: modId || undefined, requestedBy });
+const adopt = (instance, rels, modId, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/adopt`, { rels: [].concat(rels), modId: modId || undefined, requestedBy });
 const applyPending = (instance, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/pending/apply`, { requestedBy });
 const cancelPending = (instance, rel, requestedBy) => call("POST", `/admin/mods/server/${enc(instance)}/pending/cancel`, { rel, requestedBy });
 const renameMod = (modId, name, requestedBy) => call("POST", `/admin/mods/library/${enc(modId)}/rename`, { name, requestedBy });

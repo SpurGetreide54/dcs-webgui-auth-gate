@@ -620,20 +620,21 @@ app.post("/admin/mods/server/:instanceName/disable", checkToken, requireInstance
 }));
 
 app.post("/admin/mods/server/:instanceName/adopt", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
-  const { rel, modId, version } = req.body || {};
-  const result = await req.app.locals.modEngine.adopt({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, rel, modId, version });
+  const { rel, rels, modId, version } = req.body || {};
+  const result = await req.app.locals.modEngine.adopt({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, rel, rels, modId, version });
   const asked = cleanRequestedBy(req.body?.requestedBy);
-  // case: the server holds the folder, it waits for a restart
-  if (result.ok && result.staged) console.log(`mods: ${req.params.instanceName} ${rel} waits for a restart to move into the library as ${result.modId}, asked by ${asked}`);
-  // case: the folder moved
-  else if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} moved into the library as ${result.modId}, asked by ${asked}`);
+  const named = [].concat(rels === undefined ? rel : rels).join(", ");
+  // case: the server holds a folder, the move waits for a restart
+  if (result.ok && result.staged) console.log(`mods: ${req.params.instanceName} ${named} waits for a restart to move into the library as ${result.modId}, asked by ${asked}`);
+  // case: the folders moved
+  else if (result.ok) console.log(`mods: ${req.params.instanceName} ${named} moved into the library as ${result.modId}, asked by ${asked}`);
   sendModResult(res, result);
 }));
 
 // runs the moves that wait for a restart, for a server that was stopped by hand
 app.post("/admin/mods/server/:instanceName/pending/apply", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
   const result = await req.app.locals.modEngine.applyPending({ instanceName: req.params.instanceName, instanceDir: req.instanceDir });
-  if (result.ok && result.done.length) console.log(`mods: ${req.params.instanceName} moved ${result.done.length} staged folder(s) into the library, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  if (result.ok && result.done.length) console.log(`mods: ${req.params.instanceName} moved ${countFolders(result.done)} staged folder(s) into the library, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
   sendModResult(res, result);
 }));
 
@@ -641,7 +642,7 @@ app.post("/admin/mods/server/:instanceName/pending/apply", checkToken, requireIn
 app.post("/admin/mods/server/:instanceName/pending/cancel", checkToken, requireInstanceDir, express.json(), asyncHandler(async (req, res) => {
   const { rel } = req.body || {};
   const result = await req.app.locals.modEngine.cancelPending({ instanceName: req.params.instanceName, instanceDir: req.instanceDir, rel });
-  if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} no longer waits for a restart, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
+  if (result.ok) console.log(`mods: ${req.params.instanceName} ${rel} and its move no longer wait for a restart, asked by ${cleanRequestedBy(req.body?.requestedBy)}`);
   sendModResult(res, result);
 }));
 
@@ -784,6 +785,9 @@ app.post("/admin/mods/install/link/cancel", checkToken, express.json(), asyncHan
 
 // section: restart one dcs server after a countdown
 
+// how many folders a list of staged moves holds
+const countFolders = (moves) => moves.reduce((total, move) => total + move.rels.length, 0);
+
 // moves in the folders that wait for a restart, run right after a restart stopped the server
 // see docs/Why.md#why-does-moving-a-folder-into-the-library-wait-for-a-restart
 app.locals.afterServerStop = async (instanceName) => {
@@ -793,10 +797,10 @@ app.locals.afterServerStop = async (instanceName) => {
   const engine = app.locals.modEngine;
   const result = await engine.applyPending({ instanceName, instanceDir });
   // case: moves ran, tell how many moved and how many still wait
-  if (result.ok) return { done: result.done.length, waiting: result.waiting.length };
+  if (result.ok) return { done: countFolders(result.done), waiting: countFolders(result.waiting) };
   // case: another mod change runs just now, count what waits so it is tried again
   const state = await engine.serverState({ instanceName, instanceDir });
-  return { done: 0, waiting: state.ok ? state.pending.length : 0 };
+  return { done: 0, waiting: state.ok ? countFolders(state.pending) : 0 };
 };
 
 // one manager for the whole agent, tests swap it through app.locals
@@ -1160,7 +1164,7 @@ if (require.main === module) {
         const instanceDir = resolveInstanceDir(instanceName);
         if (instanceDir === null) continue;
         const result = await app.locals.modEngine.applyPending({ instanceName, instanceDir });
-        if (result.ok && result.done.length) console.log(`mods: ${instanceName} moved ${result.done.length} staged folder(s) into the library at start`);
+        if (result.ok && result.done.length) console.log(`mods: ${instanceName} moved ${countFolders(result.done)} staged folder(s) into the library at start`);
       }
     })
     .catch((err) => console.error(`mods: staged moves at start failed: ${err.message}`));

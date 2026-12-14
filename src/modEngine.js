@@ -23,6 +23,8 @@ const DEFAULT_ADOPT_VERSION = "1";
 const LOCK_CODES = ["EPERM", "EBUSY", "EACCES"];
 // the longest display name of a mod, the same as the install page takes
 const MAX_NAME_LENGTH = 100;
+// how many folders one move into the library may hold
+const MAX_ADOPT_FOLDERS = 10;
 
 // section: small helpers
 
@@ -169,7 +171,9 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
   // the moves waiting on one server, none when no file exists yet
   async function readPending(instanceName) {
     const data = await readJson(pendingFile(instanceName), null);
-    return data && Array.isArray(data.entries) ? data.entries : [];
+    const entries = data && Array.isArray(data.entries) ? data.entries : [];
+    // case: an entry from before a move could hold several folders has one rel
+    return entries.map((entry) => (Array.isArray(entry.rels) ? entry : { ...entry, rels: [entry.rel] }));
   }
 
   // saves the moves waiting on one server, an empty list removes the file
@@ -558,20 +562,23 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     const enabled = Object.entries(state.enabled).map(([modId, entry]) => ({ modId, version: entry.version, since: entry.since }));
     const pending = await readPending(instanceName);
     // a folder that waits for a restart is listed as waiting, not as hand-installed
-    const owned = new Map([...ownedPaths(state), ...pending.map((entry) => [entry.rel, entry.modId])]);
+    const owned = new Map([...ownedPaths(state), ...pending.flatMap((entry) => entry.rels.map((rel) => [rel, entry.modId]))]);
     const handInstalled = await listHandInstalled(instanceDir, owned);
     return { ok: true, enabled, handInstalled, pending, changedAt: state.changedAt };
   }
 
-  // checks one hand-installed folder and moves it into the library, then links it back
+  // checks hand-installed folders and moves them into the library as one version, then links each back
   // shared by adopt and applyPending, answers code "locked" when a file inside is in use
-  async function moveIn({ instanceName, instanceDir, parts, id, version }) {
-    const rel = parts.join("/");
+  // folders is a list of [root, group, name], all of them move or none
+  async function moveIn({ instanceName, instanceDir, folders, id, version }) {
+    const rels = folders.map((parts) => parts.join("/"));
     const state = await readState(instanceName);
-    const target = path.join(instanceDir, ...parts);
-    const stat = await lstatOrNull(target);
-    // case: nothing there, a link, or already ours
-    if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || ownedPaths(state).has(rel)) return fail("not-hand-installed", `${rel} is not a hand-installed folder.`);
+    const owned = ownedPaths(state);
+    for (const [index, parts] of folders.entries()) {
+      const stat = await lstatOrNull(path.join(instanceDir, ...parts));
+      // case: nothing there, a link, or already ours
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || owned.has(rels[index])) return fail("not-hand-installed", `${rels[index]} is not a hand-installed folder.`);
+    }
     // case: the library has this mod already, most likely the same one moved before
     if (await lstatOrNull(modDir(id))) {
       return fail("exists", `The library already has a mod called ${id}. If it is the same mod, a library admin can assign it to this server instead. Otherwise pick another name.`);
@@ -585,54 +592,79 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
       await fs.rm(versionDir(id, version), { recursive: true, force: true });
       await fs.rm(modDir(id), { recursive: true, force: true });
     };
-    const home = path.join(versionDir(id, version), parts[0], parts[1]);
-    await fs.mkdir(home, { recursive: true });
-    const moved = path.join(home, parts[2]);
-    try {
-      await fs.rename(target, moved);
-    } catch (err) {
-      await cleanUp();
-      // case: a file inside is in use, most likely by the running server
-      if (LOCK_CODES.includes(err.code)) return fail("locked", `A file in ${rel} is in use, most likely by the running server (${err.code}).`);
-      return fail("failed", `The folder could not be moved into the library: ${err.message}`);
+    // the folders in the library, where each came from and where it sits now
+    const places = folders.map((parts) => ({
+      target: path.join(instanceDir, ...parts),
+      moved: path.join(versionDir(id, version), ...parts),
+    }));
+    // puts the folders moved so far back where they were, a link already made goes first
+    const putBack = async (count, linked) => {
+      for (const place of places.slice(0, count).reverse()) {
+        if (linked.includes(place)) await removeLink(place.target);
+        await fs.rename(place.moved, place.target);
+      }
+    };
+    for (const [index, place] of places.entries()) {
+      try {
+        await fs.mkdir(path.dirname(place.moved), { recursive: true });
+        await fs.rename(place.target, place.moved);
+      } catch (err) {
+        await putBack(index, []);
+        await cleanUp();
+        // case: a file inside is in use, most likely by the running server
+        if (LOCK_CODES.includes(err.code)) return fail("locked", `A file in ${rels[index]} is in use, most likely by the running server (${err.code}).`);
+        return fail("failed", `The folder could not be moved into the library: ${err.message}`);
+      }
     }
-    try {
-      await fs.symlink(moved, target, "junction");
-    } catch (err) {
-      // case: the link failed, put the folder back where it was
-      await fs.rename(moved, target);
-      await cleanUp();
-      return fail("failed", `The folder was put back, the link could not be made: ${err.message}`);
+    const linked = [];
+    for (const [index, place] of places.entries()) {
+      try {
+        await fs.symlink(place.moved, place.target, "junction");
+        linked.push(place);
+      } catch (err) {
+        // case: a link failed, every folder goes back where it was
+        await putBack(places.length, linked);
+        await cleanUp();
+        return fail("failed", `The folders were put back, the link for ${rels[index]} could not be made: ${err.message}`);
+      }
     }
     const metaFile = path.join(modDir(id), "mod.json");
-    if (!(await lstatOrNull(metaFile))) await writeJsonAtomic(metaFile, { name: parts[2], created: now() });
-    state.enabled[id] = { version, links: [rel], copies: [], dirs: [], since: now() };
+    if (!(await lstatOrNull(metaFile))) await writeJsonAtomic(metaFile, { name: folders[0][2], created: now() });
+    state.enabled[id] = { version, links: rels, copies: [], dirs: [], since: now() };
     state.changedAt = now();
     await writeState(instanceName, state);
     return { ok: true, modId: id, version };
   }
 
-  // moves a hand-installed folder into the library and links it back, so it keeps working
-  // a folder that the running server holds open is staged and moves at the next restart
-  async function adopt({ instanceName, instanceDir, rel, modId, version = DEFAULT_ADOPT_VERSION }) {
+  // moves hand-installed folders into the library as one mod and links them back, so they keep working
+  // rels may hold several folders, such as one under Mods and one under CoreMods, they become one version
+  // a move that the running server blocks is staged and runs at the next restart
+  async function adopt({ instanceName, instanceDir, rel, rels, modId, version = DEFAULT_ADOPT_VERSION }) {
     const bad = (await checkInstance(instanceDir)) || checkIds(typeof modId === "string" ? modId : "x", version);
     if (bad) return bad;
-    const parts = splitModRel(rel);
-    // case: a path that is not a mod folder of the form <root>/<group>/<name>
-    if (!parts) return fail("bad-path", `A hand-installed mod is a folder like ${LINK_ROOTS[0]}/<group>/<name>.`);
-    const id = modId === undefined ? idFromFolderName(parts[2]) : modId;
+    const wanted = rels === undefined ? [rel] : rels;
+    const folders = Array.isArray(wanted) ? wanted.map(splitModRel) : [];
+    // case: no folder, too many, or a path that is not of the form <root>/<group>/<name>
+    if (folders.length === 0 || folders.length > MAX_ADOPT_FOLDERS || folders.some((parts) => !parts)) {
+      return fail("bad-path", `A hand-installed mod is a folder like ${LINK_ROOTS[0]}/<group>/<name>, up to ${MAX_ADOPT_FOLDERS} of them.`);
+    }
+    const paths = folders.map((parts) => parts.join("/"));
+    // case: the same folder twice
+    if (new Set(paths.map((p) => p.toLowerCase())).size !== paths.length) return fail("bad-path", "A folder is listed twice.");
+    const id = modId === undefined ? idFromFolderName(folders[0][2]) : modId;
     if (typeof id !== "string" || !ID_RE.test(id)) return fail("bad-id", "The mod id is not valid.");
     return exclusive(async () => {
       const waiting = await readPending(instanceName);
-      // case: this folder waits for a restart already
-      if (waiting.some((entry) => entry.rel === rel)) return fail("staged", `${rel} is waiting for the next restart already.`);
-      // case: another waiting folder has this name
-      if (waiting.some((entry) => entry.modId === id)) return fail("exists", `${id} is the name of a folder that waits for the next restart, pick another name.`);
-      const result = await moveIn({ instanceName, instanceDir, parts, id, version });
+      // case: a folder waits for a restart already
+      const staged = paths.find((p) => waiting.some((entry) => entry.rels.includes(p)));
+      if (staged) return fail("staged", `${staged} is waiting for the next restart already.`);
+      // case: another waiting move has this name
+      if (waiting.some((entry) => entry.modId === id)) return fail("exists", `${id} is the name of a move that waits for the next restart, pick another name.`);
+      const result = await moveIn({ instanceName, instanceDir, folders, id, version });
       // case: moved, or refused for a reason that waiting does not fix
       if (result.code !== "locked") return result;
-      // case: the folder is in use, it moves at the next restart
-      waiting.push({ rel, modId: id, version, at: now(), lastError: null });
+      // case: a folder is in use, the whole move runs at the next restart
+      waiting.push({ rels: paths, modId: id, version, at: now(), lastError: null });
       await writePending(instanceName, waiting);
       return { ok: true, staged: true, modId: id, version };
     });
@@ -647,20 +679,20 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
       const done = [];
       const waiting = [];
       for (const entry of entries) {
-        const parts = splitModRel(entry.rel);
-        // case: the saved path is not valid, it cannot move
-        if (!parts) {
-          waiting.push({ ...entry, lastError: `${entry.rel} is not a valid folder path.` });
+        const folders = entry.rels.map(splitModRel);
+        // case: a saved path is not valid, it cannot move
+        if (folders.some((parts) => !parts)) {
+          waiting.push({ ...entry, lastError: `${entry.rels.join(", ")} is not a valid folder path.` });
           continue;
         }
         let result;
         try {
-          result = await moveIn({ instanceName, instanceDir, parts, id: entry.modId, version: entry.version });
+          result = await moveIn({ instanceName, instanceDir, folders, id: entry.modId, version: entry.version });
         } catch (err) {
           result = fail("failed", err.message);
         }
         // case: moved into the library
-        if (result.ok) done.push({ rel: entry.rel, modId: entry.modId });
+        if (result.ok) done.push({ rels: entry.rels, modId: entry.modId });
         // case: still locked or refused now, it waits and shows why
         else waiting.push({ ...entry, lastError: result.error });
       }
@@ -685,7 +717,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
   async function cancelPending({ instanceName, rel }) {
     return exclusive(async () => {
       const entries = await readPending(instanceName);
-      const entry = entries.find((item) => item.rel === rel);
+      const entry = entries.find((item) => item.rels.includes(rel));
       // case: nothing waits for this folder
       if (!entry) return fail("not-staged", `${rel} is not waiting for a restart.`);
       await writePending(instanceName, entries.filter((item) => item !== entry));

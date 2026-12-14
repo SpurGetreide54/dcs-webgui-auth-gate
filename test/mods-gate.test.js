@@ -287,13 +287,37 @@ test("cancelling a waiting folder clears its assignment and leaves the folder", 
   assert.match((await postForm("/s/one/mods/pending/cancel", {}, holder.cookie)).text, /not valid/);
 });
 
+test("two ticked folders move into the library as one mod through the page", async () => {
+  const holder = makeAdmin("several-holder");
+  serversDb.setPermission(holder.id, serverId("one"), "mods", true);
+  for (const rel of ["Mods/aircraft/Pair", "CoreMods/aircraft/Pair"]) {
+    fs.mkdirSync(linkPath("Inst_One", ...rel.split("/")), { recursive: true });
+    fs.writeFileSync(linkPath("Inst_One", ...rel.split("/"), "x.lua"), rel);
+  }
+  const page = await (await get("/s/one/mods", holder.cookie)).text();
+  assert.match(page, /<input type="checkbox" name="rel" value="Mods\/aircraft\/Pair" form="adopt-several"/);
+  assert.match(page, /<form id="adopt-several"/);
+  const out = await postForm("/s/one/mods/adopt", { rel: ["Mods/aircraft/Pair", "CoreMods/aircraft/Pair"], mod_id: "Pair" }, holder.cookie);
+  assert.match(out.text, /Mods\/aircraft\/Pair, CoreMods\/aircraft\/Pair is in the library as Pair/);
+  assert.ok(modsDb.getAssignedModIds(serverId("one")).includes("Pair"));
+  assert.equal(fs.lstatSync(linkPath("Inst_One", "CoreMods", "aircraft", "Pair")).isSymbolicLink(), true);
+  assert.doesNotMatch(out.text, /<form id="adopt-several"/, "nothing is left to tick");
+  // case: a single folder still moves with the row button
+  fs.mkdirSync(linkPath("Inst_One", "Mods", "tech", "Solo"), { recursive: true });
+  const solo = await postForm("/s/one/mods/adopt", { rel: "Mods/tech/Solo", mod_id: "Solo" }, holder.cookie);
+  assert.match(solo.text, /in the library as Solo/);
+  // case: no folder ticked
+  assert.match((await postForm("/s/one/mods/adopt", { mod_id: "x" }, holder.cookie)).text, /not valid/);
+});
+
 test("the waiting section escapes what the agent reports and offers the restart link only to a restarter", () => {
   const modViews = require("../src/modViews");
   const base = { admin: { username: "a", can_manage_mod_library: 0 }, server: { slug: "one", name: "One" }, mods: [], missing: [], handInstalled: [] };
-  const pending = [{ rel: "Mods/a/<b>", modId: "x", version: "1", lastError: '<img src=x onerror="1">' }];
+  const pending = [{ rels: ["Mods/a/<b>", "CoreMods/a/<b>"], modId: "x", version: "1", lastError: '<img src=x onerror="1">' }];
   const html = modViews.serverModsPage({ ...base, pending, canRestart: false });
   assert.match(html, /Waiting for the next restart/);
   assert.doesNotMatch(html, /<img src=x/);
+  assert.match(html, /Mods\/a\/&lt;b&gt;<br>CoreMods\/a\/&lt;b&gt;/, "every folder of the move is listed");
   assert.match(html, /&lt;img src=x/);
   assert.doesNotMatch(html, /Open the restart page/);
   assert.match(modViews.serverModsPage({ ...base, pending, canRestart: true }), /Open the restart page/);
