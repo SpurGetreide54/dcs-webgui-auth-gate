@@ -65,7 +65,9 @@ function register(app, { requireServerAccess }) {
     const [install, link, library] = await Promise.all([modsClient.installStatus(), modsClient.linkStatus(), modsClient.listLibrary()]);
     const typed = typeof req.query.link === "string" ? req.query.link.slice(0, 2000) : "";
     const first = install.ok && install.data.parts && install.data.parts[0];
-    const base = first ? (first.items[0] && first.items[0].source) || first.name.replace(/\.[^.]+$/, "") : "";
+    // one mod folder in all the archives names the mod, else the first folder or the archive name
+    const found = install.ok && install.data.parts ? install.data.parts.flatMap((p) => p.items.flatMap((i) => i.contains || [])).filter((c) => c.kind === "mod") : [];
+    const base = found.length === 1 ? found[0].name : first ? (first.items[0] && first.items[0].kind !== "structure" && first.items[0].source) || first.name.replace(/\.[^.]+$/, "") : "";
     const suggested = idFromFolderName(base);
     // destinations kept from an earlier install of the mod with this id
     const remembered = suggested && isId(suggested) ? await modsClient.rememberedDestinations(suggested) : null;

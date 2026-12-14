@@ -49,6 +49,24 @@ test("an archive that already has the structure is kept as it is", async () => {
   assert.deepEqual(result.wrappers, []);
 });
 
+test("a structure folder lists the mod folders inside it, and stops at a marked folder", async () => {
+  const dir = makeTree({
+    "Mods/tech/AirPack/entry.lua": "e",
+    "Mods/tech/AirPack/Sub/entry.lua": "inner mod, not listed",
+    "Mods/services/Other/entry.lua": "o",
+    "Liveries/F-16C/Blue/description.lua": "l",
+    "Scripts/Hooks/x.lua": "x",
+  });
+  const result = await analysePart(dir);
+  const of = (name) => result.items.find((i) => i.source === name).contains;
+  assert.deepEqual(of("Mods").map((c) => [c.kind, c.name, c.path]), [
+    ["mod", "Other", "Mods/services/Other"],
+    ["mod", "AirPack", "Mods/tech/AirPack"],
+  ]);
+  assert.deepEqual(of("Liveries").map((c) => [c.kind, c.name]), [["livery", "Blue"]]);
+  assert.deepEqual(of("Scripts"), []);
+});
+
 test("a wrapper around an archive with structure is stripped, the structure folder alone is not a wrapper", async () => {
   const wrapped = makeTree({ "pack-1.0/Mods/tech/A/entry.lua": "e" });
   const r1 = await analysePart(wrapped);

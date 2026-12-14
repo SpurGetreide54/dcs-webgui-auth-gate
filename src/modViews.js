@@ -308,6 +308,14 @@ function linkForm(link) {
   </form>`;
 }
 
+// the mod and livery folders found inside a structure folder, shown under its row
+function containsList(contains) {
+  if (!contains || contains.length === 0) return "";
+  const shown = contains.slice(0, 8).map((c) => `<li>${escapeHtml(c.kind)} <strong>${escapeHtml(c.name)}</strong> <span class="hint">${escapeHtml(c.path)}</span></li>`).join("");
+  const more = contains.length > 8 ? `<li class="hint">and ${contains.length - 8} more</li>` : "";
+  return `<ul class="contains">${shown}${more}</ul>`;
+}
+
 // the review of what the archives hold, with the places to change and the mod's name and version
 function reviewForm(install, library, suggested, remembered = {}) {
   const parts = install.parts
@@ -319,7 +327,7 @@ function reviewForm(install, library, suggested, remembered = {}) {
           const destination = kept || item.destination;
           return `<tr>
         <td><input type="checkbox" name="keep-${part.n}-${item.index}" ${item.drop ? "" : "checked"} aria-label="Install ${escapeHtml(item.source || part.name)}"></td>
-        <td>${escapeHtml(item.source || "(the files of the archive)")}</td>
+        <td>${escapeHtml(item.source || "(the files of the archive)")}${containsList(item.contains)}</td>
         <td>${escapeHtml(item.kind)}</td>
         <td><input type="text" name="dest-${part.n}-${item.index}" value="${escapeHtml(destination)}" maxlength="300" aria-label="Destination of ${escapeHtml(item.source || part.name)}">${kept ? ' <span class="hint">remembered</span>' : item.guessed ? ' <span class="hint">guessed</span>' : ""}</td>
       </tr>`;

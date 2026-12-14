@@ -16,6 +16,9 @@ const FORBIDDEN_ROOTS = ["config", "logs", "_mod-library"];
 const DEFAULT_MOD_PARENT = "Mods/tech";
 // how many wrapper folders are stripped at most, a loop guard
 const MAX_WRAPPERS = 5;
+// how deep and how many folders the search for mods inside a structure folder goes
+const MAX_FIND_DEPTH = 4;
+const MAX_FOUND = 50;
 
 // section: small helpers
 
@@ -45,6 +48,22 @@ async function findLinks(dir, base = dir) {
     const full = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) found.push(path.relative(base, full).split(path.sep).join("/"));
     else if (entry.isDirectory()) found.push(...(await findLinks(full, base)));
+  }
+  return found;
+}
+
+// the mod and livery folders below a folder of the package, as paths from the part's root
+// the walk stops at a marked folder and at a depth and count limit, so a huge package stays cheap
+async function findModFolders(root, rel, depth = 0, found = []) {
+  if (depth > MAX_FIND_DEPTH || found.length >= MAX_FOUND) return found;
+  const dir = path.join(root, ...rel.split("/"));
+  for (const entry of await listDir(dir)) {
+    if (!entry.isDirectory() || found.length >= MAX_FOUND) continue;
+    const childRel = `${rel}/${entry.name}`;
+    const kind = await markerKind(path.join(root, ...childRel.split("/")));
+    // case: a marked folder is a mod or a livery, nothing below it is searched
+    if (kind) found.push({ path: childRel, kind, name: entry.name });
+    else await findModFolders(root, childRel, depth + 1, found);
   }
   return found;
 }
@@ -85,7 +104,10 @@ async function analysePart(partDir, { fallbackName = "Mod" } = {}) {
     for (const entry of top) {
       const lower = entry.name.toLowerCase();
       if (FORBIDDEN_ROOTS.includes(lower)) forbidden.push(entry.name);
-      else if (entry.isDirectory()) items.push({ kind: "structure", source: entry.name, destination: entry.name, guessed: false });
+      else if (entry.isDirectory()) {
+        const contains = lower === "scripts" ? [] : await findModFolders(root, entry.name);
+        items.push({ kind: "structure", source: entry.name, destination: entry.name, guessed: false, contains });
+      }
       else loose.push({ source: entry.name });
     }
     return { ok: true, rootRel, wrappers, items, loose, forbidden };

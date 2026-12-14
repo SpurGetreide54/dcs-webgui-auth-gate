@@ -216,6 +216,19 @@ test("remembered destinations show up on the next install of the same mod", asyn
   await postForm("/admin/mods/install/cancel", {}, lib.cookie);
 });
 
+test("an archive with its own structure shows the mods inside and names the mod after the one it holds", async () => {
+  const lib = makeAdmin("inst-lib5", { library: true });
+  await postForm("/admin/mods/install/start", {}, lib.cookie);
+  await upload(lib.cookie, "Packed Name.zip", archive({ "Mods/tech/Pylons/entry.lua": "e", "Mods/tech/Pylons/a.lua": "a" }), 1000);
+  await postForm("/admin/mods/install/part", { fileName: "Packed Name.zip" }, lib.cookie);
+  await app().installManager.idle();
+  const page = await (await get("/admin/mods/install", lib.cookie)).text();
+  assert.match(page, /<strong>Pylons<\/strong>/);
+  assert.match(page, /Mods\/tech\/Pylons/);
+  assert.match(page, /name="mod_id" value="Pylons"/);
+  await postForm("/admin/mods/install/cancel", {}, lib.cookie);
+});
+
 test("a piece that is out of order is answered with the agent's size", async () => {
   const lib = makeAdmin("inst-lib3", { library: true });
   await postForm("/admin/mods/install/start", {}, lib.cookie);

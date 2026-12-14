@@ -77,7 +77,7 @@ function createInstallManager({
         n: part.n,
         name: part.name,
         wrappers: part.analysis.wrappers,
-        items: part.items.map((item, index) => ({ index, kind: item.kind, source: item.source, destination: item.destination, guessed: item.guessed, drop: item.drop })),
+        items: part.items.map((item, index) => ({ index, kind: item.kind, source: item.source, destination: item.destination, guessed: item.guessed, drop: item.drop, contains: item.contains || [] })),
         loose: part.loose.map((l, index) => ({ index, source: l.source, destination: l.destination || "", drop: l.drop !== false })),
         forbidden: part.analysis.forbidden,
       })),
