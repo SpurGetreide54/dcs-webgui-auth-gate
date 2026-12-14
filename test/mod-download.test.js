@@ -54,6 +54,7 @@ test.before(async () => {
 });
 
 test.after(() => {
+  delete process.env.AGENT_MOD_DOWNLOADS;
   server.close();
 });
 
@@ -104,6 +105,24 @@ test("a version holding a link is refused, nothing is read through it", async ()
   const res = await get("/admin/mods/library/linkmod/1/download");
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /holds a link at leak\.txt/);
+});
+
+test("the library answer says whether downloads are on, and the off switch refuses the route", async () => {
+  addVersion("switchmod", "1", { "Mods/tech/Switch/a.lua": "a" });
+  let library = await (await get("/admin/mods/library")).json();
+  assert.equal(library.downloadsEnabled, true);
+
+  process.env.AGENT_MOD_DOWNLOADS = "off";
+  try {
+    library = await (await get("/admin/mods/library")).json();
+    assert.equal(library.downloadsEnabled, false);
+    const res = await get("/admin/mods/library/switchmod/1/download");
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).code, "downloads-off");
+  } finally {
+    delete process.env.AGENT_MOD_DOWNLOADS;
+  }
+  assert.equal((await get("/admin/mods/library/switchmod/1/download")).status, 200);
 });
 
 test("a delete waits while a download holds the version", async () => {

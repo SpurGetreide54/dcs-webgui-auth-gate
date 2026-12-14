@@ -51,6 +51,12 @@
   address. Must be an IP address. A re-run keeps the address of the
   installed service, pass "" to bind every interface again.
 
+.PARAMETER DisableModDownloads
+  Turns off the download of mods from the library through the auth
+  gate. Optional, downloads are on by default. A re-run keeps the stored
+  setting, pass -DisableModDownloads:$false to turn downloads on again.
+  See docs/Why.md#why-can-the-agent-turn-mod-downloads-off
+
 .PARAMETER AuthGateAddress
   Remote address the Windows Firewall rules restrict inbound connections
   to. Optional, defaults to "" (any source may connect). Pass the
@@ -93,6 +99,7 @@ param(
     [string]$AgentExePath = "$PSScriptRoot\agent.exe",
     [string]$NssmSourcePath = "$PSScriptRoot\nssm.exe",
     [string]$SevenZipSourceDir = "$PSScriptRoot\7zip",
+    [switch]$DisableModDownloads,
     [string]$InstallDir = "C:\Program Files\dcs-webgui-agent",
     [string]$ServiceName = "DcsWebguiAgent"
 )
@@ -186,7 +193,7 @@ function Get-BindAddressProblems {
 $InstalledEnv = Read-InstalledEnv -Name $ServiceName
 # the names this script writes itself, everything else in the table is carried over
 $PinnedEnvNames = @("MISSION_AGENT_TOKEN_FILE", "AGENT_LOG_FILE", "AGENT_KEY_STATE_FILE", "SEVEN_ZIP_PATH")
-$KnownEnvNames = @("DCS_SAVED_GAMES_ROOT", "AGENT_PORT", "AGENT_BIND_ADDRESS", "MISSION_AGENT_TOKEN")
+$KnownEnvNames = @("DCS_SAVED_GAMES_ROOT", "AGENT_PORT", "AGENT_BIND_ADDRESS", "AGENT_MOD_DOWNLOADS", "MISSION_AGENT_TOKEN")
 $ReusedNotes = @()
 $ReusedOtherNames = @()
 
@@ -203,6 +210,10 @@ if (-not $PSBoundParameters.ContainsKey("AgentPort") -and [int]::TryParse("$($In
 if (-not $PSBoundParameters.ContainsKey("AgentBindAddress") -and $InstalledEnv["AGENT_BIND_ADDRESS"]) {
     $AgentBindAddress = $InstalledEnv["AGENT_BIND_ADDRESS"]
     $ReusedNotes += "AGENT_BIND_ADDRESS=$AgentBindAddress"
+}
+if (-not $PSBoundParameters.ContainsKey("DisableModDownloads") -and $InstalledEnv["AGENT_MOD_DOWNLOADS"] -eq "off") {
+    $DisableModDownloads = [switch]::new($true)
+    $ReusedNotes += "AGENT_MOD_DOWNLOADS=off"
 }
 # the token is a secret, only its name is shown
 if (-not $PSBoundParameters.ContainsKey("MissionAgentToken") -and $InstalledEnv["MISSION_AGENT_TOKEN"]) {
@@ -395,6 +406,10 @@ if ($MissionAgentToken) {
 }
 if ($AgentBindAddress) {
     $envLines += "AGENT_BIND_ADDRESS=$AgentBindAddress"
+}
+# the agent refuses mod downloads when this is "off", left out it allows them
+if ($DisableModDownloads) {
+    $envLines += "AGENT_MOD_DOWNLOADS=off"
 }
 # the agent finds 7-Zip through this path, set only when the program is there
 if (Test-Path $SevenZipExePath) {

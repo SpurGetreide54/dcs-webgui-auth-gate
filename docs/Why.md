@@ -2181,3 +2181,23 @@ slot without them. The installer sets `SEVEN_ZIP_PATH` to that file, so the
 agent does not guess where it is.<br>An agent that was installed before this
 needs `install.ps1` run once more, the same step as for any other change to the
 service's settings.
+
+## Why can the agent turn mod downloads off?
+
+A mod download streams a zip of one library version from the DCS host
+through the gate to the browser. One mod can be 8 GB, so one download
+takes the host's upload line and the gate's bandwidth for a long time,
+while players are on the server.<br>The owner of the host decides whether
+that is acceptable, not an account on the gate, so the switch is an
+installer setting: `install.ps1 -DisableModDownloads` sets
+`AGENT_MOD_DOWNLOADS=off` on the service, and a re-run keeps it.<br>The
+agent itself refuses the route with a 403, because hiding the buttons on
+the gate would not stop a typed address. It also reports the setting in
+its library answer, so the gate hides the buttons. An agent from before
+downloads sends no such flag, which shows no buttons either.<br>The switch
+covers downloads out of the library only. It is read on each call, not at
+start, so a test can flip it without a second process.
+
+While a download runs, a delete of that version is refused. Files taken
+from under a running zip make it fail half way, and the browser would be
+left with a reset connection after a long wait.

@@ -549,12 +549,21 @@ function sendModResult(res, result) {
   res.status(MOD_ERROR_STATUS[result.code] || 409).json({ error: result.error, code: result.code });
 }
 
+// true unless the installer turned mod downloads off, read on each call so a test can flip it
+// see docs/Why.md#why-can-the-agent-turn-mod-downloads-off
+function modDownloadsOn() {
+  return process.env.AGENT_MOD_DOWNLOADS !== "off";
+}
+
 app.get("/admin/mods/library", checkToken, asyncHandler(async (req, res) => {
-  res.json(await req.app.locals.modEngine.listLibrary());
+  // the flag tells the gate whether to show its download buttons
+  res.json({ ...(await req.app.locals.modEngine.listLibrary()), downloadsEnabled: modDownloadsOn() });
 }));
 
 // streams one library version as a zip, paths inside the zip start at the instance folder
 app.get("/admin/mods/library/:modId/:version/download", checkToken, asyncHandler(async (req, res) => {
+  // case: the installer turned downloads off
+  if (!modDownloadsOn()) return res.status(403).json({ error: "Mod downloads are turned off on the mod host.", code: "downloads-off" });
   const { modId, version } = req.params;
   const opened = await req.app.locals.modEngine.openDownload({ modId, version });
   if (!opened.ok) return sendModResult(res, opened);
