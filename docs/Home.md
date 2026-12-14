@@ -14,7 +14,9 @@ This project puts a gate in front of that control panel. It lets
 several admins reach the panel securely from anywhere.<br>It never
 exposes the control port to the open internet. Each admin gets their
 own login and their own scoped access.<br>One deployment can front
-several DCS servers at once.
+several DCS servers at once.<br>Besides the panel, it manages the
+missions and mods of each server, restarts a server with warnings to the
+players, and shows its state.
 
 This repo does not include the real control panel's own files
 (`index.html`, `app.js`, and so on).<br>That code belongs to Eagle
