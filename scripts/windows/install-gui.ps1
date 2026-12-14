@@ -40,7 +40,8 @@ function New-InstallCommand {
             $call += " -$name " + (ConvertTo-PsLiteral ([string]$value))
         }
     }
-    return "`$ErrorActionPreference = 'Stop'; try { $call; exit 0 } catch { Write-Host (`"Failed: `" + `$_.Exception.Message); exit 1 }"
+    # no progress bars, with a redirected error stream they arrive as xml in the log
+    return "`$ErrorActionPreference = 'Stop'; `$ProgressPreference = 'SilentlyContinue'; try { $call; exit 0 } catch { Write-Host (`"Failed: `" + `$_.Exception.Message); exit 1 }"
 }
 
 # the form powershell.exe -EncodedCommand takes, so no command line quoting is involved
@@ -535,7 +536,8 @@ try {
         $command = New-InstallCommand -ScriptPath $ScriptPath -Parameters $Parameters
         $info = New-Object System.Diagnostics.ProcessStartInfo
         $info.FileName = $PowerShellExe
-        $info.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $(ConvertTo-EncodedCommand $command)"
+        # text output, an encoded command otherwise writes its streams as xml to the error stream
+        $info.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $(ConvertTo-EncodedCommand $command)"
         $info.WorkingDirectory = $ScriptDir
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
