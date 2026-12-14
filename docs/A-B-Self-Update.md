@@ -164,12 +164,13 @@ for every field it can be pre-seeded with, and
 
 ### mission-agent side (on the physical host)
 
-Re-run `install.ps1` once, with whatever `-DcsSavedGamesRoot` the
-original install used (it now defaults to the installing user's own
-"Saved Games" folder if omitted — see [Installation](Installation.md)):
+Run the installer once more. Double-click `Install.cmd`, or run
+`install.ps1` from an administrator PowerShell. A re-run keeps the
+values of the installed service, such as the "Saved Games" folder and
+the bind address, see [Installation](Installation.md).
 
 ```
-.\install.ps1 -DcsSavedGamesRoot "C:\Users\dcsservice\Saved Games"
+.\install.ps1
 ```
 
 The updated script copies `agent.exe` into `releases\a\` and points a
