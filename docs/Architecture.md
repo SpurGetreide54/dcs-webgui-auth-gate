@@ -12,7 +12,9 @@ for where this VM actually sits.
 to the DCS gameservers. It is the only process that can reach a
 control port directly.<br>It handles mission uploads, mission listing
 and download, `autoexec.cfg` reads and writes, and relays control-port
-traffic from the auth-gate. It has no accounts and no login.<br>A shared
+traffic from the auth-gate. It also keeps the mod library and links mods
+into each server's folder, runs the restart countdown, and answers the
+state of each server. It has no accounts and no login.<br>A shared
 token authenticates every request to it.
 
 ## Why the control port needs a gate
