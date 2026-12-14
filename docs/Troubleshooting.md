@@ -26,6 +26,21 @@ the service.<br>It generates a fresh token on the next start.<br>Or re-run
 value.<br>Either way, update `MISSION_AGENT_TOKEN` on the auth-gate side
 to match afterward.
 
+## The installer window does not open, or shows "Not installed" for an agent that runs
+
+Double-clicking `Install.cmd` starts the window through a UAC prompt. If
+the prompt is declined, a message says the installer needs administrator
+rights and nothing is changed. Double-click it again and accept.<br>
+Windows may show "Windows protected your PC" for a file from a downloaded
+zip. Choose **More info**, then **Run anyway**, or unblock the zip in its
+properties before unpacking it.<br>
+The window reads the service `DcsWebguiAgent` in `C:\Program
+Files\dcs-webgui-agent`. An agent installed with another `-ServiceName` or
+`-InstallDir` is not found and the window offers a fresh install. Manage
+that agent with `install.ps1` and `uninstall.ps1` and the same flags.<br>
+When a fresh install says the package is missing a file, unpack the whole
+release zip and start the window from that folder.
+
 ## The agent log says it is waiting for its bind address
 
 The agent was installed with `-AgentBindAddress`, and that address is not

@@ -37,19 +37,37 @@ maintainer concern, not a normal install step.
 
 1. Download the latest agent release
    ([GitHub Releases](https://github.com/SpurGetreide54/dcs-webgui-auth-gate/releases)),
-   a `.zip` with `agent.exe`, `install.ps1`, `uninstall.ps1`, and a
-   vendored `nssm.exe`. No build step.
+   a `.zip` with `agent.exe`, `Install.cmd` and `install-gui.ps1` (the
+   installer window), `install.ps1`, `uninstall.ps1`, and a vendored
+   `nssm.exe`. No build step.
 2. Unpack it on the physical host.
-3. Install it as a Windows service:
+3. Install it as a Windows service. Double-click `Install.cmd`. Windows
+   asks for administrator rights, then the installer window opens. It
+   wraps `agent.exe` with NSSM, so Windows restarts it on crash and on
+   boot. The window fills in a default for every field, so a click on
+   **Install** is enough. Choose the "Saved Games" folder of the account
+   DCS runs under when that is a dedicated account. The window warns when
+   the folder holds no DCS instance folder.<br>
+   Open the window again later to change a setting or reinstall. It
+   reads the values of the installed service and the button reads **Apply
+   changes**. It also removes the agent (**Uninstall**), starts and stops
+   the service, opens the log and shows the token. If the agent updated
+   itself, applying puts this package's version back until the next
+   update, and the window says so first.<br>
+   To install from a script, run the same installer from an
+   administrator PowerShell, with no window:
    ```
    .\install.ps1
    ```
-   This wraps `agent.exe` with NSSM, so Windows restarts it on crash
-   and on boot. Defaults to the installing user's own "Saved Games"
+   Without a flag it defaults to the installing user's own "Saved Games"
    folder; pass `-DcsSavedGamesRoot "C:\Users\dcsservice\Saved Games"`
-   instead when DCS runs under a dedicated account.
+   instead when DCS runs under a dedicated account. Every box of the
+   window is a flag of this script (`-DisableModDownloads`,
+   `-AgentBindAddress`, `-AuthGateAddress`, `-MissionAgentToken`).
 4. Bind it only to the interface reachable from the auth-gate VM, and
-   restrict the firewall rules to that VM's address:
+   restrict the firewall rules to that VM's address. In the window, tick
+   "Bind to one address" and "Only accept this address" and enter both.
+   From the command line:
    ```
    .\install.ps1 -AgentBindAddress "10.0.0.5" -AuthGateAddress "10.0.0.10"
    ```
@@ -68,7 +86,8 @@ maintainer concern, not a normal install step.
    installer does not know stays too. To drop one, run `uninstall.ps1`
    first and install again.
 5. Read the generated token, and copy it into the auth-gate's
-   `MISSION_AGENT_TOKEN`:
+   `MISSION_AGENT_TOKEN`. The window shows it after the install, press
+   **Copy token**. From the command line:
    ```
    Get-Content "C:\Program Files\dcs-webgui-agent\agent-token.txt"
    ```
