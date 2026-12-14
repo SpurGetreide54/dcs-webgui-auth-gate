@@ -275,7 +275,7 @@ const PERMISSION_CATEGORIES = [
   { key: "view", label: "View" },
   { key: "download", label: "Download" },
   { key: "delete", label: "Delete" },
-  { key: "mods", label: "Mods" },
+  { key: "mods", label: "Mods (runs code)" },
   { key: "restart", label: "Restart" },
 ];
 
@@ -544,12 +544,12 @@ ${acctForms}${inviteForms}
     <label>Password <input type="password" name="password" required minlength="${MIN_PASSWORD_LENGTH}"></label>
     <p class="hint">${PASSWORD_LENGTH_HINT}</p>
     <label><input type="checkbox" name="can_manage_accounts"> Site admin (can manage accounts)</label>
-    <label><input type="checkbox" name="can_manage_mod_library"> Mod library (upload, assign and delete mods for every server)</label>
+    <label><input type="checkbox" name="can_manage_mod_library"> Mod library (install, assign and delete mods for every server; a mod runs code on the DCS host)</label>
     <button type="submit">Create account</button>
   </form>
   <form method="post" action="/admin/accounts/invite" class="create-form create-form-invite">
     <label><input type="checkbox" name="can_manage_accounts"> Site admin (can manage accounts)</label>
-    <label><input type="checkbox" name="can_manage_mod_library"> Mod library (upload, assign and delete mods for every server)</label>
+    <label><input type="checkbox" name="can_manage_mod_library"> Mod library (install, assign and delete mods for every server; a mod runs code on the DCS host)</label>
     <button type="submit">Generate invite link</button>
   </form>
 </div>
