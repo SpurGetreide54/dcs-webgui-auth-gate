@@ -194,7 +194,10 @@ test("a second change at the same moment is refused", async () => {
     engine.enable(args({ modId: "alpha", version: "1" })),
     engine.enable(args({ modId: "beta", version: "1" })),
   ]);
-  assert.deepEqual([one.ok, two.code], [true, "busy"]);
+  // each call awaits a folder check before it takes the guard, so either one can win
+  const results = [one, two];
+  assert.equal(results.filter((r) => r.ok === true).length, 1);
+  assert.deepEqual(results.filter((r) => r.ok !== true).map((r) => r.code), ["busy"]);
 });
 
 test("hand-installed folders are listed, ours and links are not", async () => {
