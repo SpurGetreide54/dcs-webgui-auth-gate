@@ -523,6 +523,165 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     });
   }
 
+  // section: merging two mods
+  // see docs/Why.md#why-does-a-merge-need-the-server-stopped
+
+  // the journal of a merge that is running, undone or finished when the agent starts
+  const mergeJournalDir = () => path.join(stateDir, "_merge");
+  const mergeJournalFile = () => path.join(mergeJournalDir(), "journal.json");
+
+  // true when a path lies inside the library, so a journal cannot send a rename elsewhere
+  const insideLibrary = (target) => path.resolve(target).startsWith(libraryRoot + path.sep);
+
+  // lists the renames that move one version tree into another, one for each entry the target lacks
+  // answers the first path the two trees share, or null when they fit together
+  async function planMerge(from, to, rel, moves) {
+    let targetNames = new Map();
+    try {
+      targetNames = new Map((await fs.readdir(to)).map((name) => [name.toLowerCase(), name]));
+    } catch (err) {
+      if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
+    }
+    for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      // case: a link or a special file is never moved
+      if (entry.isSymbolicLink() || !(entry.isDirectory() || entry.isFile())) return `${childRel} is a link or a special file.`;
+      const existing = targetNames.get(entry.name.toLowerCase());
+      // case: the target has nothing of that name, one rename takes it
+      if (!existing) {
+        moves.push({ from: path.join(from, entry.name), to: path.join(to, entry.name) });
+        continue;
+      }
+      const toPath = path.join(to, existing);
+      const toStat = await lstatOrNull(toPath);
+      // case: a folder on both sides, look inside
+      if (entry.isDirectory() && toStat && toStat.isDirectory() && !toStat.isSymbolicLink()) {
+        const inner = await planMerge(path.join(from, entry.name), toPath, childRel, moves);
+        if (inner) return inner;
+        continue;
+      }
+      // case: a file on both sides, or a file against a folder
+      return `${childRel} is in both mods.`;
+    }
+    return null;
+  }
+
+  // true when a folder holds any file or other entry that is not a folder, at any depth
+  async function holdsFiles(dir) {
+    let entries = [];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch (err) {
+      if (err.code === "ENOENT") return false;
+      throw err;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) return true;
+      if (await holdsFiles(path.join(dir, entry.name))) return true;
+    }
+    return false;
+  }
+
+  // after every move: drops the emptied source version, the source mod when no version is left, and the journal
+  async function finishMerge(journal) {
+    const sourceVersionDir = versionDir(journal.sourceId, journal.sourceVersion);
+    // case: a file is left in the source, nothing is deleted
+    if (!(await holdsFiles(sourceVersionDir))) await fs.rm(sourceVersionDir, { recursive: true, force: true });
+    let rest = [];
+    try {
+      rest = await fs.readdir(path.join(modDir(journal.sourceId), "versions"));
+    } catch {
+      rest = [];
+    }
+    const sourceRemoved = rest.length === 0;
+    // case: the last version of the source went, the mod goes with it
+    if (sourceRemoved) await fs.rm(modDir(journal.sourceId), { recursive: true, force: true });
+    await fs.rm(mergeJournalFile(), { force: true });
+    return { targetId: journal.targetId, targetVersion: journal.targetVersion, sourceRemoved };
+  }
+
+  // puts moved entries back, last first, answers false when one could not go back
+  async function undoMoves(moves) {
+    let all = true;
+    for (const move of [...moves].reverse()) {
+      try {
+        if (insideLibrary(move.from) && insideLibrary(move.to) && (await lstatOrNull(move.to)) && !(await lstatOrNull(move.from))) await fs.rename(move.to, move.from);
+      } catch {
+        all = false;
+      }
+    }
+    return all;
+  }
+
+  // folds one version of a mod into a version of another mod, all or nothing
+  // the version holds files a server may have open, so a locked rename puts everything back
+  async function mergeMods({ sourceId, sourceVersion, targetId, targetVersion }) {
+    const bad = checkIds(sourceId, sourceVersion) || checkIds(targetId, targetVersion);
+    if (bad) return bad;
+    // case: a version is needed on both sides
+    if (sourceVersion === undefined || targetVersion === undefined) return fail("bad-id", "The version is not valid.");
+    // case: a mod cannot merge into itself
+    if (sourceId === targetId) return fail("same-mod", "A mod cannot be merged into itself.");
+    return exclusive(async () => {
+      const states = await readAllStates();
+      for (const [id, version] of [[sourceId, sourceVersion], [targetId, targetVersion]]) {
+        const users = Object.entries(states)
+          .filter(([, state]) => state.enabled[id] && state.enabled[id].version === version)
+          .map(([instanceName]) => instanceName);
+        // case: a server runs it
+        if (users.length) return fail("in-use", `${id} version ${version} is on for ${users.join(", ")}. Switch it off there first.`);
+        // case: a download reads it
+        if (downloading.has(`${id}/${version}`)) return fail("busy", `A download of ${id} is running. Try again when it is done.`);
+        const stat = await lstatOrNull(versionDir(id, version));
+        // case: that version is not in the library
+        if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return fail("no-version", `${id} version ${version} is not in the library.`);
+      }
+      const moves = [];
+      const shared = await planMerge(versionDir(sourceId, sourceVersion), versionDir(targetId, targetVersion), "", moves);
+      // case: the two share a path, nothing is moved
+      if (shared) return fail("conflict", `${shared} Nothing was moved.`);
+      // case: the source holds nothing to move
+      if (moves.length === 0) return fail("empty-version", `${sourceId} version ${sourceVersion} holds no files.`);
+      await ensureLibrary();
+      await fs.mkdir(mergeJournalDir(), { recursive: true });
+      const journal = { sourceId, sourceVersion, targetId, targetVersion, moves, phase: "moving", startedAt: now() };
+      await writeJsonAtomic(mergeJournalFile(), journal);
+      const done = [];
+      for (const move of moves) {
+        try {
+          await fs.rename(move.from, move.to);
+          done.push(move);
+        } catch (err) {
+          // case: a rename failed, what moved goes back and the journal goes with it
+          const back = await undoMoves(done);
+          if (back) await fs.rm(mergeJournalFile(), { force: true });
+          const unfinished = back ? "" : " Some files could not be put back, the agent puts them back when it starts again.";
+          // case: a file inside is in use, most likely by the running server
+          if (LOCK_CODES.includes(err.code)) return fail("locked", `A file in ${sourceId} is in use, most likely by the running server (${err.code}). Stop the server and try again.${unfinished}`);
+          return fail("failed", `The mods could not be merged: ${err.message}.${unfinished}`);
+        }
+      }
+      await writeJsonAtomic(mergeJournalFile(), { ...journal, phase: "moved" });
+      return { ok: true, ...(await finishMerge(journal)) };
+    });
+  }
+
+  // undoes or finishes a merge that a crash cut off
+  async function recoverMerge() {
+    const journal = await readJson(mergeJournalFile(), null);
+    if (!journal || typeof journal !== "object") return [];
+    const label = `merge of ${journal.sourceId} into ${journal.targetId}`;
+    // case: the moves finished, only the clean up was cut off
+    if (journal.phase === "moved") {
+      await finishMerge(journal);
+      return [label];
+    }
+    // case: cut off in the middle, every move that happened goes back
+    await undoMoves(Array.isArray(journal.moves) ? journal.moves : []);
+    await fs.rm(mergeJournalFile(), { force: true });
+    return [label];
+  }
+
   // section: one server
 
   // folders under the instance that look like a mod and are not ours
@@ -727,7 +886,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
 
   // section: crash recovery
 
-  // undoes a switch-on that a crash cut off, run once when the agent starts
+  // undoes a switch-on or a merge that a crash cut off, run once when the agent starts
   async function recover() {
     let names = [];
     try {
@@ -736,7 +895,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    const undone = [];
+    const undone = await recoverMerge();
     for (const name of names.filter((n) => n.endsWith(".journal.json"))) {
       const instanceName = name.slice(0, -".journal.json".length);
       const journal = await readJson(path.join(stateDir, name), null);
@@ -813,7 +972,7 @@ function createModEngine({ savedGamesRoot, now = Date.now }) {
     }
   }
 
-  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, renameMod, recover, openDownload };
+  return { enable, disable, listLibrary, deleteFromLibrary, serverState, adopt, applyPending, cancelPending, pendingInstances, renameMod, mergeMods, recover, openDownload };
 }
 
 module.exports = {

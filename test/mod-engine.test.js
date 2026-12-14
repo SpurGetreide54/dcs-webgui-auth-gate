@@ -606,3 +606,148 @@ test("a list of folders is refused when it is empty, too long, listed twice or h
   assert.equal((await engine.adopt(args({ rels: ["Mods/aircraft/BO105", "CoreMods/aircraft/BO105"], modId: "BO105" }))).code, "not-hand-installed");
   assert.equal(isLink(path.join(instanceDir, "Mods", "aircraft", "BO105")), false, "nothing moved");
 });
+
+// section: merging two mods
+
+const lib = (root, ...parts) => path.join(root, "_mod-library", ...parts);
+const version = (root, modId, v, ...parts) => lib(root, modId, "versions", v, ...parts);
+
+test("merging folds the source version into the target and removes the emptied source mod", async () => {
+  const { root, instanceDir, engine, args } = setup();
+  addVersion(root, "BO105", "1", { "Mods/aircraft/BO105/entry.lua": "mods" });
+  addVersion(root, "BO105_core", "1", { "CoreMods/aircraft/BO105/core.lua": "core", "Mods/aircraft/BO105/extra.lua": "extra" });
+  const merged = await engine.mergeMods({ sourceId: "BO105_core", sourceVersion: "1", targetId: "BO105", targetVersion: "1" });
+  assert.deepEqual([merged.ok, merged.targetId, merged.targetVersion, merged.sourceRemoved], [true, "BO105", "1", true]);
+  assert.equal(fs.readFileSync(version(root, "BO105", "1", "CoreMods", "aircraft", "BO105", "core.lua"), "utf8"), "core");
+  assert.equal(fs.readFileSync(version(root, "BO105", "1", "Mods", "aircraft", "BO105", "extra.lua"), "utf8"), "extra", "a folder on both sides is merged");
+  assert.equal(fs.readFileSync(version(root, "BO105", "1", "Mods", "aircraft", "BO105", "entry.lua"), "utf8"), "mods");
+  assert.equal(exists(lib(root, "BO105_core")), false, "the emptied source mod is gone");
+  assert.equal(exists(lib(root, "_state", "_merge", "journal.json")), false, "no journal is left");
+  assert.deepEqual((await engine.listLibrary()).mods.map((m) => m.id), ["BO105"]);
+  // the merged mod switches on with a link for each folder
+  const on = await engine.enable(args({ modId: "BO105", version: "1" }));
+  assert.equal(on.links, 2);
+  assert.equal(isLink(path.join(instanceDir, "CoreMods", "aircraft", "BO105")), true);
+});
+
+test("a source with another version stays, with only the merged version gone", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/a.lua": "a" });
+  addVersion(root, "b", "1", { "Mods/tech/B/b.lua": "b1" });
+  addVersion(root, "b", "2", { "Mods/tech/B/b.lua": "b2" });
+  const merged = await engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1" });
+  assert.deepEqual([merged.ok, merged.sourceRemoved], [true, false]);
+  assert.equal(exists(version(root, "b", "1")), false);
+  assert.equal(fs.readFileSync(version(root, "b", "2", "Mods", "tech", "B", "b.lua"), "utf8"), "b2");
+  assert.equal(fs.readFileSync(version(root, "a", "1", "Mods", "tech", "B", "b.lua"), "utf8"), "b1");
+});
+
+test("a path that both versions hold refuses the merge before anything moves, whatever the case", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/Same/File.lua": "a" });
+  addVersion(root, "b", "1", { "CoreMods/x/Y/y.lua": "y", "mods/TECH/same/file.LUA": "b" });
+  const refused = await engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1" });
+  assert.equal(refused.code, "conflict");
+  assert.match(refused.error, /is in both mods\. Nothing was moved/);
+  assert.equal(exists(version(root, "b", "1", "CoreMods", "x", "Y", "y.lua")), true, "nothing moved");
+  assert.equal(exists(version(root, "a", "1", "CoreMods")), false);
+  assert.equal(exists(lib(root, "_state", "_merge", "journal.json")), false);
+});
+
+test("a merge is refused for the same mod, a missing version, a bad id, an on version and a running download", async () => {
+  const { root, engine, args } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/a.lua": "a" });
+  addVersion(root, "b", "1", { "Mods/tech/B/b.lua": "b" });
+  const merge = (extra = {}) => engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1", ...extra });
+  assert.equal((await merge({ targetId: "b" })).code, "same-mod");
+  assert.equal((await merge({ sourceVersion: "9" })).code, "no-version");
+  assert.equal((await merge({ targetId: "ghost" })).code, "no-version");
+  assert.equal((await merge({ sourceId: "../x" })).code, "bad-id");
+  assert.equal((await merge({ targetVersion: undefined })).code, "bad-id");
+  // case: a download holds the source version
+  const open = await engine.openDownload({ modId: "b", version: "1" });
+  assert.equal((await merge()).code, "busy");
+  open.release();
+  // case: a server has the target on
+  await engine.enable(args({ modId: "a", version: "1" }));
+  const inUse = await merge();
+  assert.equal(inUse.code, "in-use");
+  assert.match(inUse.error, /a version 1 is on for Srv/);
+  assert.equal(exists(version(root, "b", "1", "Mods", "tech", "B", "b.lua")), true);
+});
+
+test("a lock on one folder puts every moved entry back and leaves no journal", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/a.lua": "a" });
+  addVersion(root, "b", "1", { "CoreMods/x/B/b.lua": "b", "Liveries/F-16C/Skin/s.lua": "s", "Scripts/hook.lua": "h" });
+  const locked = version(root, "b", "1", "Scripts");
+  const original = fsp.rename;
+  mock.method(fsp, "rename", async (from, to) => {
+    if (path.resolve(from) === path.resolve(locked)) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return original(from, to);
+  });
+  let result;
+  try {
+    result = await engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1" });
+  } finally {
+    fsp.rename.mock.restore();
+  }
+  assert.equal(result.code, "locked");
+  assert.match(result.error, /in use, most likely by the running server/);
+  assert.match(result.error, /Stop the server/);
+  assert.deepEqual(fs.readdirSync(version(root, "b", "1")).sort(), ["CoreMods", "Liveries", "Scripts"], "the source is whole again");
+  assert.deepEqual(fs.readdirSync(version(root, "a", "1")), ["Mods"], "the target is as it was");
+  assert.equal(exists(lib(root, "_state", "_merge", "journal.json")), false);
+  // case: with the lock gone the same merge works
+  assert.equal((await engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1" })).ok, true);
+});
+
+test("a merge that a crash cut off is undone at the next start, and a finished one is cleaned up", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/a.lua": "a" });
+  addVersion(root, "b", "1", { "CoreMods/x/B/b.lua": "b", "Liveries/F-16C/Skin/s.lua": "s" });
+  // case: the first rename happened, the second did not
+  fs.renameSync(version(root, "b", "1", "CoreMods"), version(root, "a", "1", "CoreMods"));
+  const journalDir = lib(root, "_state", "_merge");
+  fs.mkdirSync(journalDir, { recursive: true });
+  const moves = [
+    { from: version(root, "b", "1", "CoreMods"), to: version(root, "a", "1", "CoreMods") },
+    { from: version(root, "b", "1", "Liveries"), to: version(root, "a", "1", "Liveries") },
+  ];
+  const journal = { sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1", moves, phase: "moving", startedAt: 1 };
+  fs.writeFileSync(path.join(journalDir, "journal.json"), JSON.stringify(journal));
+  const undone = await engine.recover();
+  assert.deepEqual(undone, ["merge of b into a"]);
+  assert.equal(exists(version(root, "b", "1", "CoreMods", "x", "B", "b.lua")), true, "the moved entry is back");
+  assert.equal(exists(version(root, "a", "1", "CoreMods")), false);
+  assert.equal(exists(path.join(journalDir, "journal.json")), false);
+  // case: every move happened, only the clean up was cut off
+  for (const move of moves) fs.renameSync(move.from, move.to);
+  fs.writeFileSync(path.join(journalDir, "journal.json"), JSON.stringify({ ...journal, phase: "moved" }));
+  assert.deepEqual(await engine.recover(), ["merge of b into a"]);
+  assert.equal(exists(lib(root, "b")), false, "the emptied source is gone");
+  assert.equal(exists(version(root, "a", "1", "Liveries", "F-16C", "Skin", "s.lua")), true);
+  assert.equal(exists(path.join(journalDir, "journal.json")), false);
+});
+
+test("a journal that names a path outside the library moves nothing", async () => {
+  const { root, engine } = setup();
+  const outside = path.join(root, "Srv", "secret.txt");
+  fs.writeFileSync(outside, "x");
+  const journalDir = lib(root, "_state", "_merge");
+  fs.mkdirSync(journalDir, { recursive: true });
+  fs.writeFileSync(path.join(journalDir, "journal.json"), JSON.stringify({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1", phase: "moving", moves: [{ from: path.join(root, "Srv", "stolen.txt"), to: outside }] }));
+  await engine.recover();
+  assert.equal(exists(outside), true);
+  assert.equal(exists(path.join(root, "Srv", "stolen.txt")), false);
+});
+
+test("a source that holds a link is refused", async () => {
+  const { root, engine } = setup();
+  addVersion(root, "a", "1", { "Mods/tech/A/a.lua": "a" });
+  addVersion(root, "b", "1", { "Mods/tech/B/b.lua": "b" });
+  fs.symlinkSync(version(root, "a", "1", "Mods"), version(root, "b", "1", "Link"));
+  const refused = await engine.mergeMods({ sourceId: "b", sourceVersion: "1", targetId: "a", targetVersion: "1" });
+  assert.equal(refused.code, "conflict");
+  assert.match(refused.error, /link or a special file/);
+});
