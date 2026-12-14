@@ -118,6 +118,24 @@ gone from the library when it had no other version, and the servers that
 could use it can use the target. Its remembered install destinations are
 dropped.
 
+## A folder of a library version cannot be moved to another place
+
+Each version on the mod library page lists its folders, such as
+`Mods/tech/<name>`. The field and **Move folder** change where a server
+puts that folder, for example from `Mods/tech/X` to `Mods/aircraft/X` or to
+`CoreMods/aircraft/X`. The first part has to be `Mods`, `CoreMods` or
+`Liveries`.
+
+| Message | Cause and fix |
+|---|---|
+| "... is on for `<server>`. Switch it off there first." | A switch-on links the folder at the old place, so the version has to be off on every server. The button is greyed out meanwhile. |
+| "A file in `<folder>` is in use, most likely by the running server" | The server loaded the mod and holds its files. Stop the server, then move the folder. |
+| "`<place>` is in `<mod>` version `<n>` already." | Something sits at the new place, in any letter case. Pick another place. |
+| "A folder is written like Mods/&lt;group&gt;/&lt;name&gt;..." | The new place needs three parts and a first part a mod may use. `Config` and `Logs` are never allowed. |
+
+Servers that run the version later link the folder at its new place.
+Remembered install destinations of the mod that named the old place follow.
+
 ## A restart stopped the server and it did not come back
 
 The agent only stops the server process. A scheduled task on the DCS
